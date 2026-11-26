@@ -35,6 +35,53 @@ final class Interactable {
     }
 }
 
+/// A small desk object the player can pick up: pens/pencils become weapons,
+/// everything else can be carried and placed as cover or barricades.
+final class PickupObject {
+    enum Kind {
+        case pencil, pen, eraser, die
+
+        /// Pens and pencils are scavenged as dual-wield weapon parts.
+        var isWeaponStick: Bool { self == .pencil || self == .pen }
+
+        var title: String {
+            switch self {
+            case .pencil: return "Pencil"
+            case .pen: return "Pen"
+            case .eraser: return "Eraser"
+            case .die: return "Die"
+            }
+        }
+
+        /// Collider footprint when placed in the world.
+        var colliderSize: SIMD3<Float> {
+            switch self {
+            case .pencil: return [10, 0.6, 0.7]
+            case .pen: return [9, 0.6, 0.7]
+            case .eraser: return [2.6, 1.7, 1.6]   // tall enough to wall off ants
+            case .die: return [1.2, 1.2, 1.2]
+            }
+        }
+    }
+
+    let kind: Kind
+    let entity: Entity
+    let homePosition: SIMD3<Float>
+    let homeOrientation: simd_quatf
+    var collider: BoxCollider?
+    /// True while in the player's hands or consumed as a weapon part.
+    var heldOrConsumed = false
+
+    init(kind: Kind, entity: Entity, position: SIMD3<Float>) {
+        self.kind = kind
+        self.entity = entity
+        self.homePosition = position
+        self.homeOrientation = entity.orientation
+        let size = kind.colliderSize
+        self.collider = BoxCollider(center: position + SIMD3<Float>(0, size.y / 2, 0), size: size)
+    }
+}
+
 /// Everything the engine needs to reference after the scene is built.
 struct SceneRefs {
     let root: Entity
@@ -45,6 +92,10 @@ struct SceneRefs {
     let camera: PerspectiveCamera
     let rapier: Entity
     let slingshot: Entity
+    let dualSticks: Entity
+    /// Attachment point in front of the camera for carried objects.
+    let carryMount: Entity
+    let pickups: [PickupObject]
     let beaconOrb: ModelEntity
     let lampHead: Entity
     let lampBulb: ModelEntity
@@ -131,13 +182,13 @@ enum DeskScene {
         buildBooks(root, colliders: &colliders)
         let (lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
         buildCable(root)
-        buildClutter(root)
         let beaconOrb = buildBeacon(root, colliders: &colliders)
         if includeEnvironment {
             buildLighting(root)
         }
+        let pickups = buildPickups(root)
 
-        let (player, pitchNode, camera, rapier, slingshot) = buildPlayerRig(root)
+        let (player, pitchNode, camera, rapier, slingshot, dualSticks, carryMount) = buildPlayerRig(root)
 
         // Generous aim spheres — converting should feel easy, not precise.
         let interactables = [
@@ -170,6 +221,7 @@ enum DeskScene {
         return SceneRefs(root: root, dynamicRoot: dynamicRoot,
                          player: player, pitch: pitchNode, camera: camera,
                          rapier: rapier, slingshot: slingshot,
+                         dualSticks: dualSticks, carryMount: carryMount, pickups: pickups,
                          beaconOrb: beaconOrb, lampHead: lampHead, lampBulb: lampBulb,
                          colliders: colliders, spawnPoints: spawnPoints,
                          interactables: interactables,
@@ -323,16 +375,77 @@ enum DeskScene {
                           at: cableB + SIMD3<Float>(0.6, 0.25, -0.1)))
     }
 
-    private static func buildClutter(_ root: Entity) {
-        // A pencil lying flat — pure decoration, no collision.
-        let pencil = ModelEntity(mesh: .generateCylinder(height: 12, radius: 0.3),
-                                 materials: [matte(UIColor(red: 0.95, green: 0.72, blue: 0.2, alpha: 1))])
-        pencil.position = [14, 0.3, 6]
-        pencil.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1]) * simd_quatf(angle: 0.4, axis: [0, 1, 0])
-        root.addChild(pencil)
-        let eraser = box([1.8, 0.8, 1.0], matte(UIColor(red: 0.9, green: 0.55, blue: 0.6, alpha: 1)),
-                         at: [-17, 0.4, 3], yaw: 0.5)
-        root.addChild(eraser)
+    /// Loose desk objects the player can pick up, carry, and repurpose.
+    private static func buildPickups(_ root: Entity) -> [PickupObject] {
+        var pickups: [PickupObject] = []
+
+        func register(_ kind: PickupObject.Kind, _ entity: Entity, at position: SIMD3<Float>) {
+            entity.position = position
+            root.addChild(entity)
+            pickups.append(PickupObject(kind: kind, entity: entity, position: position))
+        }
+
+        register(.pencil, makePencilModel(), at: [14, 0, 6])
+        register(.pen, makePenModel(), at: [-16, 0, -2])
+        register(.eraser, makeEraserModel(), at: [-17, 0, 3])
+        register(.eraser, makeEraserModel(), at: [5, 0, 8.5])
+        register(.die, makeDieModel(), at: [12, 0, 2])
+        return pickups
+    }
+
+    /// Pencil lying flat along the X axis; entity origin at bottom-center.
+    private static func makePencilModel() -> Entity {
+        let parent = Entity()
+        let body = ModelEntity(mesh: .generateCylinder(height: 10, radius: 0.3),
+                               materials: [matte(UIColor(red: 0.95, green: 0.72, blue: 0.2, alpha: 1))])
+        body.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        body.position = [0, 0.3, 0]
+        parent.addChild(body)
+        let tip = ModelEntity(mesh: .generateCone(height: 0.9, radius: 0.3),
+                              materials: [matte(UIColor(red: 0.85, green: 0.62, blue: 0.4, alpha: 1))])
+        tip.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        tip.position = [-5.45, 0.3, 0]
+        parent.addChild(tip)
+        return parent
+    }
+
+    private static func makePenModel() -> Entity {
+        let parent = Entity()
+        let body = ModelEntity(mesh: .generateCylinder(height: 9, radius: 0.28),
+                               materials: [matte(UIColor(red: 0.15, green: 0.3, blue: 0.75, alpha: 1), roughness: 0.4)])
+        body.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        body.position = [0, 0.28, 0]
+        parent.addChild(body)
+        let clip = box([1.6, 0.12, 0.25], metal(UIColor.lightGray), at: [2.6, 0.62, 0])
+        parent.addChild(clip)
+        return parent
+    }
+
+    private static func makeEraserModel() -> Entity {
+        let parent = Entity()
+        let body = box([2.6, 1.7, 1.6], matte(UIColor(red: 0.92, green: 0.5, blue: 0.56, alpha: 1), roughness: 0.95),
+                       at: [0, 0.85, 0])
+        parent.addChild(body)
+        let sleeve = box([1.3, 1.74, 1.64], matte(UIColor(red: 0.25, green: 0.45, blue: 0.6, alpha: 1), roughness: 0.7),
+                         at: [0.6, 0.85, 0])
+        parent.addChild(sleeve)
+        return parent
+    }
+
+    private static func makeDieModel() -> Entity {
+        let parent = Entity()
+        let body = ModelEntity(mesh: .generateBox(size: [1.2, 1.2, 1.2], cornerRadius: 0.15),
+                               materials: [matte(UIColor(white: 0.95, alpha: 1), roughness: 0.4)])
+        body.position = [0, 0.6, 0]
+        parent.addChild(body)
+        let pip = matte(UIColor(white: 0.1, alpha: 1))
+        parent.addChild(sphere(radius: 0.1, pip, at: [0, 1.22, 0]))
+        for sx: Float in [-0.3, 0.3] {
+            for sz: Float in [-0.3, 0.3] {
+                parent.addChild(sphere(radius: 0.1, pip, at: [sx, 0.6, -0.62 + (sz > 0 ? 1.24 : 0)]))
+            }
+        }
+        return parent
     }
 
     private static func buildBeacon(_ root: Entity, colliders: inout [BoxCollider]) -> ModelEntity {
@@ -369,7 +482,7 @@ enum DeskScene {
 
     // MARK: - Player rig and handheld weapons
 
-    private static func buildPlayerRig(_ root: Entity) -> (Entity, Entity, PerspectiveCamera, Entity, Entity) {
+    private static func buildPlayerRig(_ root: Entity) -> (Entity, Entity, PerspectiveCamera, Entity, Entity, Entity, Entity) {
         let player = Entity()
         player.position = playerSpawn
         root.addChild(player)
@@ -387,8 +500,35 @@ enum DeskScene {
         let slingshot = buildSlingshot()
         slingshot.isEnabled = false
         pitchNode.addChild(slingshot)
+        let dualSticks = buildDualSticks()
+        dualSticks.isEnabled = false
+        pitchNode.addChild(dualSticks)
 
-        return (player, pitchNode, camera, rapier, slingshot)
+        let carryMount = Entity()
+        carryMount.position = [0, -0.55, -1.6]
+        carryMount.scale = SIMD3<Float>(repeating: 0.35)
+        pitchNode.addChild(carryMount)
+
+        return (player, pitchNode, camera, rapier, slingshot, dualSticks, carryMount)
+    }
+
+    /// Dual-wielded pen (left) and pencil (right), held like daggers.
+    private static func buildDualSticks() -> Entity {
+        let parent = Entity()
+        parent.position = [0, -0.35, -0.5]
+        let pencilMat = matte(UIColor(red: 0.95, green: 0.72, blue: 0.2, alpha: 1))
+        let penMat = matte(UIColor(red: 0.15, green: 0.3, blue: 0.75, alpha: 1), roughness: 0.4)
+        for (side, mat) in [(Float(-0.4), penMat), (Float(0.4), pencilMat)] {
+            let blade = ModelEntity(mesh: .generateCylinder(height: 1.3, radius: 0.05), materials: [mat])
+            blade.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            blade.position = [side, 0, -0.6]
+            parent.addChild(blade)
+            let tip = ModelEntity(mesh: .generateCone(height: 0.16, radius: 0.05), materials: [mat])
+            tip.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            tip.position = [side, 0, -1.3]
+            parent.addChild(tip)
+        }
+        return parent
     }
 
     private static func buildRapier() -> Entity {

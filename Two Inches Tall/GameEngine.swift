@@ -95,6 +95,8 @@ final class GameEngine {
     var message: String?
     var countdown: Int?
     var convertPrompt: ConvertPrompt?
+    /// Label for the pick-up/place button, nil when nothing is in reach.
+    var pickupPrompt: String?
     var attackReady: Double = 1
     var defeatReason = ""
     /// 1 → 0 red-vignette intensity after taking damage (if damage FX are on).
@@ -144,6 +146,14 @@ final class GameEngine {
     @ObservationIgnored private var lastDamagedAt: Double = -100
     @ObservationIgnored private var messageExpiry: Double = 0
     @ObservationIgnored private var aimedInteractable: Interactable?
+
+    // Pickups & carrying
+    @ObservationIgnored private var carried: PickupObject?
+    @ObservationIgnored private var aimedPickup: PickupObject?
+    @ObservationIgnored private var stickCount = 0
+    /// Static furniture + currently-placed pickup colliders, kept in sync by
+    /// rebuildColliders().
+    @ObservationIgnored private var allColliders: [BoxCollider] = []
 
     private enum WaveState {
         case idle
@@ -211,10 +221,10 @@ final class GameEngine {
             weaponRig.position = [0.03, -0.06, -0.2]
             weaponRig.scale = SIMD3<Float>(repeating: 0.1)
             camAnchor.addChild(weaponRig)
-            refs.rapier.removeFromParent()
-            weaponRig.addChild(refs.rapier)
-            refs.slingshot.removeFromParent()
-            weaponRig.addChild(refs.slingshot)
+            for handheld in [refs.rapier, refs.slingshot, refs.dualSticks, refs.carryMount] {
+                handheld.removeFromParent()
+                weaponRig.addChild(handheld)
+            }
         } else {
             content.camera = .virtual
             cameraAnchor = nil
@@ -224,11 +234,7 @@ final class GameEngine {
         }
 
         originalBulbMaterials = refs.lampBulb.model?.materials ?? []
-        mapObstacles = refs.colliders.map { box in
-            CGRect(x: CGFloat(box.minPt.x), y: CGFloat(box.minPt.z),
-                   width: CGFloat(box.maxPt.x - box.minPt.x),
-                   height: CGFloat(box.maxPt.z - box.minPt.z))
-        }
+        rebuildColliders(refs)
         resetPlayer(refs)
         updateSub = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
             self?.update(deltaTime: Float(event.deltaTime))
@@ -274,6 +280,8 @@ final class GameEngine {
         currentWeapon = .rapier
         refs.rapier.isEnabled = true
         refs.slingshot.isEnabled = false
+        refs.dualSticks.isEnabled = false
+        resetPickups(refs)
         attackCooldown = 0
         attackAnim = 0
         lastDamagedAt = -100
@@ -292,9 +300,13 @@ final class GameEngine {
 
     func swapWeapon() {
         guard phase == .playing, let refs else { return }
-        currentWeapon = currentWeapon == .rapier ? .slingshot : .rapier
+        var cycle: [WeaponType] = [.rapier, .slingshot]
+        if stickCount >= 2 { cycle.append(.dualSticks) }
+        let index = cycle.firstIndex(of: currentWeapon) ?? 0
+        currentWeapon = cycle[(index + 1) % cycle.count]
         refs.rapier.isEnabled = currentWeapon == .rapier
         refs.slingshot.isEnabled = currentWeapon == .slingshot
+        refs.dualSticks.isEnabled = currentWeapon == .dualSticks
         attackCooldown = min(attackCooldown, 0.2)
     }
 
@@ -360,6 +372,7 @@ final class GameEngine {
         updateLampTurret(dt: dt, refs: refs)
         updateWaves(dt: dt, refs: refs)
         updateConvertAim(refs)
+        updatePickupAim(refs)
         updateMarkers(refs)
         updateMapSnapshot(refs)
         regenerate(dt: dt)
@@ -479,7 +492,7 @@ final class GameEngine {
 
     private func horizontalBlocked(x: Float, z: Float, feetY: Float, radius: Float,
                                    climb: Float, height: Float, refs: SceneRefs) -> Bool {
-        for boxC in refs.colliders where boxC.overlapsXZ(x: x, z: z, radius: radius) {
+        for boxC in allColliders where boxC.overlapsXZ(x: x, z: z, radius: radius) {
             // Walkable if its top is within step reach; otherwise a solid wall.
             if boxC.maxPt.y > feetY + climb && boxC.minPt.y < feetY + height {
                 return true
@@ -495,13 +508,129 @@ final class GameEngine {
            abs(z) <= Config.deskHalfZ + radius * 0.5 {
             ground = 0
         }
-        for boxC in refs.colliders where boxC.overlapsXZ(x: x, z: z, radius: radius * 0.8) {
+        for boxC in allColliders where boxC.overlapsXZ(x: x, z: z, radius: radius * 0.8) {
             let top = boxC.maxPt.y
             if top <= feetY + climb, top > ground {
                 ground = top
             }
         }
         return ground
+    }
+
+    // MARK: - Pickups & carrying
+
+    /// Rebuilds the combined collision list (furniture + placed pickups) and
+    /// the minimap footprints.
+    private func rebuildColliders(_ refs: SceneRefs) {
+        allColliders = refs.colliders + refs.pickups.compactMap { $0.collider }
+        mapObstacles = allColliders.map { box in
+            CGRect(x: CGFloat(box.minPt.x), y: CGFloat(box.minPt.z),
+                   width: CGFloat(box.maxPt.x - box.minPt.x),
+                   height: CGFloat(box.maxPt.z - box.minPt.z))
+        }
+    }
+
+    private func resetPickups(_ refs: SceneRefs) {
+        carried = nil
+        stickCount = 0
+        pickupPrompt = nil
+        for obj in refs.pickups {
+            obj.heldOrConsumed = false
+            obj.entity.removeFromParent()
+            refs.root.addChild(obj.entity)
+            obj.entity.position = obj.homePosition
+            obj.entity.orientation = obj.homeOrientation
+            obj.entity.isEnabled = true
+            let size = obj.kind.colliderSize
+            obj.collider = BoxCollider(center: obj.homePosition + SIMD3<Float>(0, size.y / 2, 0),
+                                       size: size)
+        }
+        rebuildColliders(refs)
+    }
+
+    /// Single button handles both: place what you're carrying, or grab what
+    /// you're aiming at.
+    func interactPickup() {
+        guard phase == .playing, let refs else { return }
+        if carried != nil {
+            placeCarried(refs)
+        } else if let target = aimedPickup {
+            pickUp(target, refs: refs)
+        }
+    }
+
+    private func pickUp(_ obj: PickupObject, refs: SceneRefs) {
+        obj.heldOrConsumed = true
+        obj.collider = nil
+        if obj.kind.isWeaponStick {
+            // Pens and pencils are scavenged as dual-wield weapon parts.
+            obj.entity.removeFromParent()
+            stickCount += 1
+            if stickCount >= 2 {
+                showMessage("DUAL WIELD unlocked — tap SWAP to fight with pen & pencil!", duration: 5)
+            } else {
+                showMessage("\(obj.kind.title) scavenged! Find one more pen or pencil to dual-wield.", duration: 5)
+            }
+        } else {
+            carried = obj
+            obj.entity.removeFromParent()
+            refs.carryMount.addChild(obj.entity)
+            obj.entity.position = .zero
+            obj.entity.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
+            showMessage("Carrying the \(obj.kind.title.lowercased()) — tap PLACE to drop it as a barricade.")
+        }
+        rebuildColliders(refs)
+    }
+
+    private func placeCarried(_ refs: SceneRefs) {
+        guard let obj = carried else { return }
+        let (origin, dir) = cameraRay(refs)
+        let flatLen = simd_length(SIMD2<Float>(dir.x, dir.z))
+        let flatDir = flatLen > 0.01 ? SIMD3<Float>(dir.x / flatLen, 0, dir.z / flatLen) : SIMD3<Float>(0, 0, -1)
+        let base = arMode ? origin : playerPos
+        var target = base + flatDir * 3.5
+        target.x = max(-Config.deskHalfX + 1.2, min(Config.deskHalfX - 1.2, target.x))
+        target.z = max(-Config.deskHalfZ + 1.0, min(Config.deskHalfZ - 1.0, target.z))
+        let ground = max(0, groundHeight(x: target.x, z: target.z, feetY: 50,
+                                         radius: 0.8, climb: 100, refs: refs))
+
+        obj.entity.removeFromParent()
+        refs.root.addChild(obj.entity)
+        obj.entity.position = [target.x, ground, target.z]
+        obj.entity.orientation = obj.homeOrientation
+        let size = obj.kind.colliderSize
+        obj.collider = BoxCollider(center: [target.x, ground + size.y / 2, target.z], size: size)
+        obj.heldOrConsumed = false
+        carried = nil
+        rebuildColliders(refs)
+    }
+
+    private func updatePickupAim(_ refs: SceneRefs) {
+        var label: String?
+        if let carried {
+            label = "PLACE \(carried.kind.title.uppercased())"
+            aimedPickup = nil
+        } else {
+            let (origin, dir) = cameraRay(refs)
+            var best: (PickupObject, Float)?
+            for obj in refs.pickups where !obj.heldOrConsumed {
+                let center = obj.entity.position + SIMD3<Float>(0, 0.8, 0)
+                guard flatDistance(origin, obj.entity.position) < 14 else { continue }
+                if let t = raySphereDistance(origin: origin, direction: dir,
+                                             center: center, radius: 2.4), t < 16 {
+                    if best == nil || t < best!.1 { best = (obj, t) }
+                }
+            }
+            aimedPickup = best?.0
+            if let obj = best?.0 {
+                label = obj.kind.isWeaponStick
+                    ? "SCAVENGE \(obj.kind.title.uppercased())"
+                    : "PICK UP \(obj.kind.title.uppercased())"
+            }
+        }
+        if pickupPrompt != label {
+            pickupPrompt = label
+        }
     }
 
     // MARK: - Weapons
@@ -523,10 +652,11 @@ final class GameEngine {
             }
         }
 
-        attackAnim = max(0, attackAnim - dt * 4)
+        attackAnim = max(0, attackAnim - dt * (currentWeapon == .dualSticks ? 8 : 4))
         let swing = sinf(attackAnim * .pi)
         refs.rapier.position.z = -0.55 - swing * 0.7       // thrust forward
         refs.slingshot.position.z = -0.6 + swing * 0.25    // recoil back
+        refs.dualSticks.position.z = -0.5 - swing * 0.5    // quick jabs
     }
 
     private func cameraRay(_ refs: SceneRefs) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) {
@@ -563,6 +693,17 @@ final class GameEngine {
                     // Shove survivors back; killed enemies get launched.
                     unit.knockback += direction * 5
                     damage(unit, WeaponType.rapier.damage, impulseFrom: origin)
+                }
+            }
+        case .dualSticks:
+            // Rapid twin jabs: shorter reach than the rapier but a generous
+            // cone and relentless cadence.
+            for unit in enemies where !unit.dead {
+                let to = unit.center - origin
+                let dist = simd_length(to)
+                if dist < 1.8 || (dist < 3.9 && simd_dot(to / dist, direction) > 0.3) {
+                    unit.knockback += direction * 3
+                    damage(unit, WeaponType.dualSticks.damage, impulseFrom: origin)
                 }
             }
         case .slingshot:
@@ -613,7 +754,7 @@ final class GameEngine {
                 if pos.y < 0.1 && abs(pos.x) < Config.deskHalfX && abs(pos.z) < Config.deskHalfZ {
                     remove = true
                 } else {
-                    for boxC in refs.colliders where boxC.contains(pos) {
+                    for boxC in allColliders where boxC.contains(pos) {
                         remove = true
                         break
                     }

@@ -61,11 +61,13 @@ enum Config {
 enum WeaponType: CaseIterable {
     case rapier
     case slingshot
+    case dualSticks   // scavenged pen + pencil, unlocked by picking both up
 
     var displayName: String {
         switch self {
         case .rapier: return "Toothpick Rapier"
         case .slingshot: return "Rubber-Band Slingshot"
+        case .dualSticks: return "Dual Pen & Pencil"
         }
     }
 
@@ -73,6 +75,7 @@ enum WeaponType: CaseIterable {
         switch self {
         case .rapier: return "line.diagonal.arrow"
         case .slingshot: return "scope"
+        case .dualSticks: return "pencil.and.outline"
         }
     }
 
@@ -80,6 +83,7 @@ enum WeaponType: CaseIterable {
         switch self {
         case .rapier: return 0.35
         case .slingshot: return 0.9
+        case .dualSticks: return 0.18
         }
     }
 
@@ -87,6 +91,7 @@ enum WeaponType: CaseIterable {
         switch self {
         case .rapier: return 35
         case .slingshot: return 50
+        case .dualSticks: return 22
         }
     }
 }

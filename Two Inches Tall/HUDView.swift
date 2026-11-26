@@ -200,7 +200,7 @@ struct HUDView: View {
                 VStack(spacing: 2) {
                     Image(systemName: engine.currentWeapon.symbol)
                         .font(.title2)
-                    Text(engine.currentWeapon == .rapier ? "STAB" : "FIRE")
+                    Text(engine.currentWeapon == .slingshot ? "FIRE" : "STAB")
                         .font(.caption2.weight(.heavy))
                 }
                 .foregroundStyle(.white)
@@ -226,6 +226,19 @@ struct HUDView: View {
                 .foregroundStyle(.white)
                 .padding(20)
                 .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+            } else if let pickupLabel = engine.pickupPrompt {
+                Button {
+                    engine.interactPickup()
+                } label: {
+                    Label(pickupLabel, systemImage: "hand.raised.fill")
+                        .font(.headline.weight(.bold))
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                        .background(Color.blue.opacity(0.85), in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.cyan, lineWidth: 2))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
             } else if let prompt = engine.convertPrompt {
                 Button {
                     engine.convertCurrent()
