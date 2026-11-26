@@ -54,14 +54,22 @@ struct GameScreen: View {
 private struct TouchControlsView: View {
     let engine: GameEngine
 
+    /// Settings: fixed joystick stays anchored bottom-left; free-floating
+    /// appears wherever the thumb lands.
+    @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
+
     @State private var stickOrigin: CGPoint?
     @State private var stickOffset: CGSize = .zero
     @State private var lastLookPoint: CGPoint?
 
     private let stickRadius: CGFloat = 55
 
+    private func fixedBase(in size: CGSize) -> CGPoint {
+        CGPoint(x: 150, y: size.height - 150)
+    }
+
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { geo in
             HStack(spacing: 0) {
                 // Left half: movement joystick.
                 Color.clear
@@ -69,9 +77,10 @@ private struct TouchControlsView: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
-                                if stickOrigin == nil { stickOrigin = value.startLocation }
-                                var dx = value.location.x - value.startLocation.x
-                                var dy = value.location.y - value.startLocation.y
+                                let base = joystickFixed ? fixedBase(in: geo.size) : value.startLocation
+                                if stickOrigin == nil { stickOrigin = base }
+                                var dx = value.location.x - base.x
+                                var dy = value.location.y - base.y
                                 let len = max(1, sqrt(dx * dx + dy * dy))
                                 if len > stickRadius {
                                     dx = dx / len * stickRadius
@@ -104,14 +113,15 @@ private struct TouchControlsView: View {
             }
             .ignoresSafeArea()
 
-            // Joystick visual.
-            if let origin = stickOrigin {
+            // Joystick visual: always visible in fixed mode, touch-following
+            // in free mode.
+            if let origin = stickOrigin ?? (joystickFixed ? fixedBase(in: geo.size) : nil) {
                 ZStack {
                     Circle()
                         .stroke(.white.opacity(0.35), lineWidth: 2)
                         .frame(width: stickRadius * 2, height: stickRadius * 2)
                     Circle()
-                        .fill(.white.opacity(0.45))
+                        .fill(.white.opacity(stickOrigin == nil ? 0.25 : 0.45))
                         .frame(width: 44, height: 44)
                         .offset(stickOffset)
                 }

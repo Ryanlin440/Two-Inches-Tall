@@ -22,6 +22,9 @@ final class Interactable {
     let aimCenter: SIMD3<Float>
     let aimRadius: Float
     var converted = false
+    /// Floating "convert me" pin hovering over the object.
+    var marker: Entity?
+    var markerBaseY: Float = 0
 
     init(kind: Kind, title: String, cost: Int, aimCenter: SIMD3<Float>, aimRadius: Float) {
         self.kind = kind
@@ -136,14 +139,26 @@ enum DeskScene {
 
         let (player, pitchNode, camera, rapier, slingshot) = buildPlayerRig(root)
 
+        // Generous aim spheres — converting should feel easy, not precise.
         let interactables = [
             Interactable(kind: .lamp, title: "Desk Lamp → Heat Turret", cost: Config.lampCost,
-                         aimCenter: lampHeadPos, aimRadius: 4),
+                         aimCenter: lampHeadPos, aimRadius: 5),
             Interactable(kind: .mug, title: "Coffee Mug → Steam Hazard", cost: Config.mugCost,
-                         aimCenter: mugPos + SIMD3<Float>(0, 1.8, 0), aimRadius: 3),
+                         aimCenter: mugPos + SIMD3<Float>(0, 1.8, 0), aimRadius: 4.5),
             Interactable(kind: .cable, title: "Charging Cable → Shock Tripwire", cost: Config.cableCost,
-                         aimCenter: (cableA + cableB) / 2 + SIMD3<Float>(0, 0.4, 0), aimRadius: 3.5),
+                         aimCenter: (cableA + cableB) / 2 + SIMD3<Float>(0, 0.4, 0), aimRadius: 5),
         ]
+
+        // Floating pins that show players what can be converted.
+        let markerHeights: [Interactable.Kind: Float] = [.lamp: 14.2, .mug: 6.0, .cable: 3.0]
+        for interactable in interactables {
+            let baseY = markerHeights[interactable.kind] ?? 5
+            let marker = makeConvertMarker()
+            marker.position = SIMD3<Float>(interactable.aimCenter.x, baseY, interactable.aimCenter.z)
+            root.addChild(marker)
+            interactable.marker = marker
+            interactable.markerBaseY = baseY
+        }
 
         // Enemy entry points around the desk edge.
         let spawnPoints: [SIMD3<Float>] = [
@@ -429,29 +444,70 @@ enum DeskScene {
         }
     }
 
-    private static func makeCrawler() -> Entity {
+    /// Segmented ant body: head (front, -z), thorax, abdomen, six splayed
+    /// legs, antennae, and glowing eyes. The model faces -Z to match the
+    /// engine's facing math.
+    private static func makeAnt(scale s: Float, bodyColor: UIColor, eyeColor: UIColor) -> Entity {
         let e = Entity()
-        let tin = metal(UIColor(red: 0.8, green: 0.25, blue: 0.2, alpha: 1))
-        let body = box([1.4, 0.8, 2.0], tin, at: [0, 0.6, 0])
-        e.addChild(body)
-        // Wind-up key on its back.
-        let keyStem = ModelEntity(mesh: .generateCylinder(height: 0.5, radius: 0.1),
-                                  materials: [metal(UIColor.lightGray)])
-        keyStem.position = [0, 1.25, 0.4]
-        e.addChild(keyStem)
-        e.addChild(box([0.9, 0.5, 0.08], metal(UIColor.lightGray), at: [0, 1.55, 0.4]))
-        // Little feet.
-        let feetMat = matte(UIColor(white: 0.2, alpha: 1))
-        for fx: Float in [-0.55, 0.55] {
-            for fz: Float in [-0.6, 0.6] {
-                e.addChild(box([0.25, 0.4, 0.25], feetMat, at: [fx, 0.2, fz]))
+        let shell = matte(bodyColor, roughness: 0.55)
+        let dark = matte(UIColor(white: 0.12, alpha: 1), roughness: 0.6)
+
+        // Body segments.
+        let head = sphere(radius: 0.42 * s, shell, at: [0, 0.62 * s, -0.78 * s])
+        e.addChild(head)
+        e.addChild(sphere(radius: 0.36 * s, shell, at: [0, 0.6 * s, -0.1 * s]))      // thorax
+        let abdomen = ModelEntity(mesh: .generateSphere(radius: 0.55 * s), materials: [shell])
+        abdomen.position = [0, 0.62 * s, 0.75 * s]
+        abdomen.scale = [1, 0.9, 1.3]
+        e.addChild(abdomen)
+
+        // Six legs splayed from the thorax down to the ground.
+        for side: Float in [-1, 1] {
+            for (i, zOff) in [-0.45, -0.05, 0.4].enumerated() {
+                let leg = ModelEntity(mesh: .generateCylinder(height: 0.95 * s, radius: 0.045 * s),
+                                      materials: [dark])
+                leg.position = [side * 0.5 * s, 0.38 * s, Float(zOff) * s]
+                // Lean out to the side, fanned front-to-back.
+                let splay = simd_quatf(angle: side * 1.0, axis: [0, 0, 1])
+                let fan = simd_quatf(angle: Float(i - 1) * 0.35, axis: [1, 0, 0])
+                leg.orientation = splay * fan
+                e.addChild(leg)
             }
         }
-        // Googly eye dots on the front.
-        for fx: Float in [-0.3, 0.3] {
-            e.addChild(sphere(radius: 0.12, glow(UIColor.yellow), at: [fx, 0.75, -1.0]))
+
+        // Antennae.
+        for side: Float in [-1, 1] {
+            let antenna = ModelEntity(mesh: .generateCylinder(height: 0.55 * s, radius: 0.03 * s),
+                                      materials: [dark])
+            antenna.position = [side * 0.16 * s, 1.05 * s, -1.0 * s]
+            antenna.orientation = simd_quatf(angle: side * 0.5, axis: [0, 0, 1])
+                * simd_quatf(angle: -0.6, axis: [1, 0, 0])
+            e.addChild(antenna)
+        }
+
+        // Mandibles and glowing eyes.
+        for side: Float in [-1, 1] {
+            let mandible = ModelEntity(mesh: .generateCone(height: 0.28 * s, radius: 0.07 * s),
+                                       materials: [dark])
+            mandible.position = [side * 0.16 * s, 0.45 * s, -1.15 * s]
+            mandible.orientation = simd_quatf(angle: .pi * 0.6, axis: [1, 0, 0])
+            e.addChild(mandible)
+            e.addChild(sphere(radius: 0.09 * s, glow(eyeColor), at: [side * 0.2 * s, 0.72 * s, -1.08 * s]))
         }
         return e
+    }
+
+    private static func makeCrawler() -> Entity {
+        // Soldier ant with a wind-up key — a toy ant on the march.
+        let ant = makeAnt(scale: 1.0,
+                          bodyColor: UIColor(red: 0.55, green: 0.17, blue: 0.1, alpha: 1),
+                          eyeColor: UIColor.yellow)
+        let keyStem = ModelEntity(mesh: .generateCylinder(height: 0.4, radius: 0.07),
+                                  materials: [metal(UIColor.lightGray)])
+        keyStem.position = [0, 1.25, 0.75]
+        ant.addChild(keyStem)
+        ant.addChild(box([0.6, 0.35, 0.06], metal(UIColor.lightGray), at: [0, 1.5, 0.75]))
+        return ant
     }
 
     private static func makeGlider() -> Entity {
@@ -468,17 +524,28 @@ enum DeskScene {
     }
 
     private static func makeSwarmer() -> Entity {
-        let e = Entity()
-        let fuzz = matte(UIColor(red: 0.45, green: 0.3, blue: 0.55, alpha: 1), roughness: 1.0)
-        e.addChild(sphere(radius: 0.45, fuzz, at: [0, 0.45, 0]))
-        e.addChild(sphere(radius: 0.28, fuzz, at: [0.25, 0.65, 0.2]))
-        e.addChild(sphere(radius: 0.09, glow(UIColor.red), at: [-0.15, 0.55, -0.4]))
-        e.addChild(sphere(radius: 0.09, glow(UIColor.red), at: [0.15, 0.55, -0.4]))
-        return e
+        // Tiny fast worker ant.
+        makeAnt(scale: 0.55,
+                bodyColor: UIColor(red: 0.25, green: 0.18, blue: 0.3, alpha: 1),
+                eyeColor: UIColor.red)
     }
 
     static func makeProjectile() -> Entity {
         ModelEntity(mesh: .generateSphere(radius: 0.22), materials: [metal(UIColor(white: 0.75, alpha: 1))])
+    }
+
+    /// Floating yellow pin (downward cone + bolt orb) marking a convertible
+    /// object. The engine bobs, spins, and scales it.
+    static func makeConvertMarker() -> Entity {
+        let parent = Entity()
+        let pin = ModelEntity(mesh: .generateCone(height: 1.0, radius: 0.5),
+                              materials: [glow(UIColor.systemYellow)])
+        pin.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])   // point down at the object
+        pin.position = [0, 0.5, 0]
+        parent.addChild(pin)
+        let orb = sphere(radius: 0.28, glow(UIColor.white), at: [0, 1.25, 0])
+        parent.addChild(orb)
+        return parent
     }
 
     // MARK: - Conversion FX

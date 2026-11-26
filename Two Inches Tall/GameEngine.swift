@@ -78,6 +78,8 @@ final class GameEngine {
     /// detection and the physical device becomes the player — move the phone
     /// to aim, get low to fight at bug scale.
     var arMode = false
+    /// True once ARKit has locked the arena onto a real surface.
+    var arSurfaceFound = false
     /// Bumped to force SwiftUI to recreate the RealityView when switching modes.
     var sceneToken = 0
 
@@ -117,6 +119,7 @@ final class GameEngine {
 
     // AR mode internals
     @ObservationIgnored private var cameraAnchor: AnchorEntity?
+    @ObservationIgnored private var surfaceAnchor: AnchorEntity?
     @ObservationIgnored private var spatialSession: SpatialTrackingSession?
     @ObservationIgnored private var pendingAutoStart = false
 
@@ -136,18 +139,32 @@ final class GameEngine {
 
         if arMode {
             content.camera = .spatialTracking
+            arSurfaceFound = false
+
+            // Critical: remove the virtual camera. If a PerspectiveCamera is
+            // anywhere in the scene it overrides the device-camera passthrough
+            // and the view renders virtual-only — a black screen until the
+            // arena anchors.
+            refs.camera.removeFromParent()
+
             let session = SpatialTrackingSession()
             spatialSession = session
-            Task {
-                await session.run(SpatialTrackingSession.Configuration(tracking: [.camera, .plane]))
+            Task { [weak self] in
+                let unavailable = await session.run(
+                    SpatialTrackingSession.Configuration(tracking: [.camera, .plane]))
+                if unavailable?.missingCameraAuthorization == true {
+                    self?.showMessage("Camera access is off — enable it in Settings → Two Inches Tall to play in AR.",
+                                      duration: 12)
+                }
             }
 
             // Anchor the miniature arena to the first flat surface ARKit finds.
-            let surfaceAnchor = AnchorEntity(.plane(.horizontal, classification: .any,
-                                                    minimumBounds: [0.25, 0.25]))
+            let anchor = AnchorEntity(.plane(.horizontal, classification: .any,
+                                             minimumBounds: [0.25, 0.25]))
             refs.root.scale = SIMD3<Float>(repeating: Config.arWorldScale)
-            surfaceAnchor.addChild(refs.root)
-            content.add(surfaceAnchor)
+            anchor.addChild(refs.root)
+            content.add(anchor)
+            surfaceAnchor = anchor
 
             // The device is the player: track it, and hang the handheld
             // weapon models off it so they ride in front of the screen.
@@ -165,6 +182,7 @@ final class GameEngine {
         } else {
             content.camera = .virtual
             cameraAnchor = nil
+            surfaceAnchor = nil
             spatialSession = nil
             content.add(refs.root)
         }
@@ -275,7 +293,20 @@ final class GameEngine {
         guard phase == .playing else { return }
 
         if arMode {
+            // Hold the siege until ARKit has locked onto a real surface —
+            // otherwise waves would start in an invisible, unanchored arena.
+            let anchored = surfaceAnchor?.isAnchored ?? false
+            if anchored != arSurfaceFound {
+                arSurfaceFound = anchored
+                if anchored {
+                    showMessage("Surface locked — battlefield deployed! Get low to fight.", duration: 5)
+                }
+            }
             syncArPlayer(refs)
+            if !anchored {
+                expireMessage()
+                return
+            }
         } else {
             applyLook(refs)
             movePlayer(dt: dt, refs: refs)
@@ -286,6 +317,7 @@ final class GameEngine {
         updateLampTurret(dt: dt, refs: refs)
         updateWaves(dt: dt, refs: refs)
         updateConvertAim(refs)
+        updateMarkers(refs)
         regenerate(dt: dt)
         expireMessage()
         checkEndConditions()
@@ -437,18 +469,34 @@ final class GameEngine {
         let (origin, direction) = cameraRay(refs)
         switch currentWeapon {
         case .rapier:
+            // Generous cone, plus anything at point-blank range regardless
+            // of angle.
             for unit in enemies where !unit.dead {
                 let to = unit.center - origin
                 let dist = simd_length(to)
-                if dist < 3.6, simd_dot(to / dist, direction) > 0.45 {
+                if dist < 2.0 || (dist < 4.5 && simd_dot(to / dist, direction) > 0.25) {
                     damage(unit, WeaponType.rapier.damage)
                 }
             }
         case .slingshot:
+            // Aim assist: if an enemy is within ~8 degrees of the crosshair,
+            // snap the shot onto it.
+            var aimDir = direction
+            var bestDot = cosf(8 * .pi / 180)
+            for unit in enemies where !unit.dead {
+                let to = unit.center - origin
+                let dist = simd_length(to)
+                guard dist > 1 else { continue }
+                let dot = simd_dot(to / dist, direction)
+                if dot > bestDot {
+                    bestDot = dot
+                    aimDir = to / dist
+                }
+            }
             let pellet = DeskScene.makeProjectile()
-            pellet.position = origin + direction * 0.9 + SIMD3<Float>(0, -0.1, 0)
+            pellet.position = origin + aimDir * 0.9 + SIMD3<Float>(0, -0.1, 0)
             refs.dynamicRoot.addChild(pellet)
-            projectiles.append(Projectile(entity: pellet, velocity: direction * 42, life: 2.5))
+            projectiles.append(Projectile(entity: pellet, velocity: aimDir * 42, life: 2.5))
         }
     }
 
@@ -465,7 +513,7 @@ final class GameEngine {
             if !remove {
                 // Hit an enemy?
                 for unit in enemies where !unit.dead {
-                    if simd_distance(pos, unit.center) < unit.kind.radius + 0.4 {
+                    if simd_distance(pos, unit.center) < unit.kind.radius + 0.9 {
                         damage(unit, WeaponType.slingshot.damage)
                         remove = true
                         break
@@ -803,6 +851,21 @@ final class GameEngine {
         }
         if convertPrompt != newPrompt {
             convertPrompt = newPrompt
+        }
+    }
+
+    /// Animates the floating "convert me" pins over unconverted objects:
+    /// bob, spin, and grow when the player is aiming at one.
+    private func updateMarkers(_ refs: SceneRefs) {
+        for interactable in refs.interactables {
+            guard let marker = interactable.marker else { continue }
+            let active = !interactable.converted
+            if marker.isEnabled != active { marker.isEnabled = active }
+            guard active else { continue }
+            marker.position.y = interactable.markerBaseY + sinf(Float(time) * 2.5) * 0.35
+            marker.orientation = simd_quatf(angle: Float(time) * 1.3, axis: [0, 1, 0])
+            let scale: Float = aimedInteractable === interactable ? 1.6 : 1.0
+            marker.scale = SIMD3<Float>(repeating: scale)
         }
     }
 

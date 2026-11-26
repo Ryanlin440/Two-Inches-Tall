@@ -190,23 +190,47 @@ struct HUDView: View {
     private var convertPrompt: some View {
         VStack {
             Spacer()
-            if let prompt = engine.convertPrompt {
+            if engine.arMode && !engine.arSurfaceFound {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Scanning for your desk…")
+                        .font(.headline.weight(.bold))
+                    Text("Point the camera at a flat surface and move the phone slowly.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(20)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+            } else if let prompt = engine.convertPrompt {
                 Button {
                     engine.convertCurrent()
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "bolt.fill")
-                        Text(prompt.title)
-                            .font(.subheadline.weight(.bold))
-                        Label("\(prompt.cost)", systemImage: "gearshape.2.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(prompt.affordable ? .yellow : .red)
+                    VStack(spacing: 4) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "bolt.fill")
+                            Text(prompt.title)
+                                .font(.headline.weight(.bold))
+                            Label("\(prompt.cost)", systemImage: "gearshape.2.fill")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(prompt.affordable ? .yellow : .red)
+                        }
+                        Text(prompt.affordable ? "TAP TO BUILD" : "NEED MORE SCRAP — DEFEAT ENEMIES")
+                            .font(.caption.weight(.heavy))
+                            .foregroundStyle(.white.opacity(0.85))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(prompt.affordable ? Color.orange.opacity(0.85) : Color.black.opacity(0.6),
-                                in: Capsule())
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(prompt.affordable ? Color.orange.opacity(0.9) : Color.black.opacity(0.65),
+                                in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(prompt.affordable ? .yellow : .gray, lineWidth: 2)
+                    )
                     .foregroundStyle(.white)
+                    .scaleEffect(prompt.affordable ? 1.0 : 0.95)
                 }
                 .buttonStyle(.plain)
                 .disabled(!prompt.affordable)
@@ -255,12 +279,33 @@ struct HUDView: View {
 
 struct MenuOverlay: View {
     let engine: GameEngine
+    @State private var showSettings = false
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.45)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
+
+            // Settings gear, top-right.
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(14)
+                            .background(.white.opacity(0.1), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding()
+
             VStack(spacing: 18) {
                 VStack(spacing: 6) {
                     Text("TWO INCHES TALL")
@@ -274,7 +319,7 @@ struct MenuOverlay: View {
                     instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
                     instructionRow("figure.run", "Hold SPRINT, tap JUMP — climb the book stairs")
                     instructionRow("arrow.triangle.2.circlepath", "SWAP between toothpick rapier and slingshot")
-                    instructionRow("bolt.fill", "Aim at the LAMP, MUG, or CABLE and convert them into defenses")
+                    instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
                     instructionRow("house.fill", "Survive 3 waves. Protect the Home Beacon.")
                 }
                 .font(.subheadline)
@@ -317,6 +362,9 @@ struct MenuOverlay: View {
                     .frame(maxWidth: 420)
             }
             .padding()
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
         }
     }
 
