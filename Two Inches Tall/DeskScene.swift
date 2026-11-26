@@ -534,6 +534,21 @@ enum DeskScene {
         ModelEntity(mesh: .generateSphere(radius: 0.22), materials: [metal(UIColor(white: 0.75, alpha: 1))])
     }
 
+    /// Billboard health bar: dark backing plate with a green fill the engine
+    /// scales from the left edge. Hidden until the enemy takes damage.
+    static func makeHealthBar() -> (Entity, ModelEntity) {
+        let parent = Entity()
+        let backing = ModelEntity(mesh: .generatePlane(width: 1.3, height: 0.2),
+                                  materials: [glow(UIColor(white: 0.08, alpha: 1))])
+        parent.addChild(backing)
+        let fill = ModelEntity(mesh: .generatePlane(width: 1.26, height: 0.15),
+                               materials: [glow(UIColor.green)])
+        fill.position = [0, 0, 0.01]
+        parent.addChild(fill)
+        parent.isEnabled = false
+        return (parent, fill)
+    }
+
     /// Floating yellow pin (downward cone + bolt orb) marking a convertible
     /// object. The engine bobs, spins, and scales it.
     static func makeConvertMarker() -> Entity {

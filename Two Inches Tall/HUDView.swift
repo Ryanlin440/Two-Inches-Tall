@@ -14,14 +14,36 @@ struct HUDView: View {
 
     var body: some View {
         ZStack {
+            damageVignette
             crosshair
             topBar
+            minimapOverlay
             centerMessages
             bottomLeftVitals
             bottomRightActions
             convertPrompt
         }
         .allowsHitTesting(true)
+    }
+
+    private var damageVignette: some View {
+        RadialGradient(colors: [.clear, .red.opacity(0.55 * engine.damageFlash)],
+                       center: .center, startRadius: 110, endRadius: 520)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .opacity(engine.damageFlash > 0.01 ? 1 : 0)
+    }
+
+    private var minimapOverlay: some View {
+        VStack {
+            HStack {
+                MinimapView(engine: engine)
+                Spacer()
+            }
+            .padding(.leading, 16)
+            .padding(.top, 56)
+            Spacer()
+        }
     }
 
     // MARK: Pieces
@@ -272,6 +294,81 @@ struct HUDView: View {
             .background(.black.opacity(0.5), in: Circle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Minimap
+
+/// Live 2D overhead map of the arena: obstacles, beacon, convert pins,
+/// enemies, and the player's position/heading. Tap to enlarge.
+struct MinimapView: View {
+    let engine: GameEngine
+    @State private var expanded = false
+
+    var body: some View {
+        TimelineView(.animation) { _ in
+            Canvas { ctx, size in
+                let snap = engine.mapSnapshot
+                let sx = size.width / CGFloat(Config.deskHalfX * 2)
+                let sy = size.height / CGFloat(Config.deskHalfZ * 2)
+
+                func point(_ x: Float, _ z: Float) -> CGPoint {
+                    CGPoint(x: (CGFloat(x) + CGFloat(Config.deskHalfX)) * sx,
+                            y: (CGFloat(z) + CGFloat(Config.deskHalfZ)) * sy)
+                }
+
+                // Desk background.
+                ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .color(.black.opacity(0.55)))
+
+                // Furniture footprints.
+                for rect in engine.mapObstacles {
+                    let r = CGRect(x: (rect.minX + CGFloat(Config.deskHalfX)) * sx,
+                                   y: (rect.minY + CGFloat(Config.deskHalfZ)) * sy,
+                                   width: rect.width * sx,
+                                   height: rect.height * sy)
+                    ctx.fill(Path(r), with: .color(.white.opacity(0.22)))
+                }
+
+                // Beacon.
+                let beacon = point(snap.beacon.x, snap.beacon.y)
+                ctx.fill(Path(ellipseIn: CGRect(x: beacon.x - 4, y: beacon.y - 4, width: 8, height: 8)),
+                         with: .color(.cyan))
+
+                // Convert pins.
+                for pin in snap.pins {
+                    let p = point(pin.x, pin.y)
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)),
+                             with: .color(.yellow))
+                }
+
+                // Enemies.
+                for dot in snap.enemies {
+                    let p = point(dot.x, dot.z)
+                    let r: CGFloat = dot.small ? 2.5 : 3.5
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
+                             with: .color(dot.flies ? .orange : .red))
+                }
+
+                // Player arrow. The default path points screen-up (-Z in world);
+                // rotating by -yaw aligns it with the camera heading.
+                let p = point(snap.playerX, snap.playerZ)
+                var arrow = Path()
+                arrow.move(to: CGPoint(x: 0, y: -7))
+                arrow.addLine(to: CGPoint(x: 5, y: 6))
+                arrow.addLine(to: CGPoint(x: -5, y: 6))
+                arrow.closeSubpath()
+                let transform = CGAffineTransform(translationX: p.x, y: p.y)
+                    .rotated(by: CGFloat(-snap.playerYaw))
+                ctx.fill(arrow.applying(transform), with: .color(.green))
+            }
+        }
+        .frame(width: expanded ? 352 : 176, height: expanded ? 192 : 96)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.3), lineWidth: 1))
+        .onTapGesture {
+            withAnimation(.snappy) { expanded.toggle() }
+        }
     }
 }
 

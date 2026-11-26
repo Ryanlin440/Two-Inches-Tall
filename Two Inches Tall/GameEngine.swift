@@ -20,10 +20,14 @@ final class EnemyUnit {
     let entity: Entity
     var hp: Double
     var pos: SIMD3<Float>   // feet position (gliders: body center)
+    var verticalVel: Float = 0
+    var knockback: SIMD3<Float> = .zero
     var stunnedUntil: Double = 0
     var nextZapAllowed: Double = 0
     var bobPhase: Float
     var dead = false
+    var healthBar: Entity?
+    var healthFill: ModelEntity?
 
     init(kind: EnemyKind, entity: Entity, pos: SIMD3<Float>) {
         self.kind = kind
@@ -34,6 +38,26 @@ final class EnemyUnit {
     }
 
     var center: SIMD3<Float> { pos + SIMD3<Float>(0, kind.centerLift, 0) }
+}
+
+/// A defeated enemy tumbling off into oblivion.
+final class Corpse {
+    let entity: Entity
+    var velocity: SIMD3<Float>
+    let spinAxis: SIMD3<Float>
+    let spinRate: Float
+    let baseRotation: simd_quatf
+    var age: Float = 0
+
+    init(entity: Entity, velocity: SIMD3<Float>) {
+        self.entity = entity
+        self.velocity = velocity
+        self.spinAxis = simd_normalize(SIMD3<Float>(Float.random(in: -1...1),
+                                                    Float.random(in: 0.3...1),
+                                                    Float.random(in: -1...1)))
+        self.spinRate = Float.random(in: 4...9)
+        self.baseRotation = entity.orientation
+    }
 }
 
 final class Projectile {
@@ -73,6 +97,8 @@ final class GameEngine {
     var convertPrompt: ConvertPrompt?
     var attackReady: Double = 1
     var defeatReason = ""
+    /// 1 → 0 red-vignette intensity after taking damage (if damage FX are on).
+    var damageFlash: Double = 0
 
     /// AR tabletop mode: the arena is anchored to a real desk via ARKit plane
     /// detection and the physical device becomes the player — move the phone
@@ -97,6 +123,16 @@ final class GameEngine {
     @ObservationIgnored private var updateSub: EventSubscription?
     @ObservationIgnored private var enemies: [EnemyUnit] = []
     @ObservationIgnored private var projectiles: [Projectile] = []
+    @ObservationIgnored private var corpses: [Corpse] = []
+
+    // Minimap data (read by the HUD each frame via TimelineView).
+    @ObservationIgnored var mapSnapshot = MapSnapshot()
+    @ObservationIgnored var mapObstacles: [CGRect] = []
+
+    // Camera feel
+    @ObservationIgnored private var bobPhase: Float = 0
+    @ObservationIgnored private var bobOffset: Float = 0
+    @ObservationIgnored private var shakeTime: Float = 0
     @ObservationIgnored private var time: Double = 0
     @ObservationIgnored private var yaw: Float = 0
     @ObservationIgnored private var pitch: Float = 0
@@ -188,6 +224,11 @@ final class GameEngine {
         }
 
         originalBulbMaterials = refs.lampBulb.model?.materials ?? []
+        mapObstacles = refs.colliders.map { box in
+            CGRect(x: CGFloat(box.minPt.x), y: CGFloat(box.minPt.z),
+                   width: CGFloat(box.maxPt.x - box.minPt.x),
+                   height: CGFloat(box.maxPt.z - box.minPt.z))
+        }
         resetPlayer(refs)
         updateSub = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
             self?.update(deltaTime: Float(event.deltaTime))
@@ -222,6 +263,7 @@ final class GameEngine {
         }
         enemies.removeAll()
         projectiles.removeAll()
+        corpses.removeAll()
         revertConversions(refs)
 
         playerHP = Config.playerMaxHP
@@ -314,13 +356,39 @@ final class GameEngine {
         updateWeapons(dt: dt, refs: refs)
         updateProjectiles(dt: dt, refs: refs)
         updateEnemies(dt: dt, refs: refs)
+        updateCorpses(dt: dt)
         updateLampTurret(dt: dt, refs: refs)
         updateWaves(dt: dt, refs: refs)
         updateConvertAim(refs)
         updateMarkers(refs)
+        updateMapSnapshot(refs)
         regenerate(dt: dt)
+        if damageFlash > 0 {
+            damageFlash = max(0, damageFlash - Double(dt) * 2.2)
+        }
         expireMessage()
         checkEndConditions()
+    }
+
+    // MARK: - Player damage & feel
+
+    private var walkBobEnabled: Bool {
+        UserDefaults.standard.object(forKey: GameSettings.walkBobKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: GameSettings.walkBobKey)
+    }
+
+    private var damageEffectsEnabled: Bool {
+        UserDefaults.standard.object(forKey: GameSettings.damageEffectsKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: GameSettings.damageEffectsKey)
+    }
+
+    private func hurtPlayer(_ amount: Double) {
+        playerHP -= amount
+        lastDamagedAt = time
+        if damageEffectsEnabled {
+            damageFlash = 1
+            shakeTime = 0.35
+        }
     }
 
     // MARK: - Look & movement
@@ -383,13 +451,30 @@ final class GameEngine {
         if p.y < -30 {
             p = DeskScene.playerSpawn
             velY = 0
-            playerHP -= Config.fallDamage
-            lastDamagedAt = time
+            hurtPlayer(Config.fallDamage)
             showMessage("You fell off the desk! Climbed back up the charging cable.")
         }
 
         playerPos = p
         refs.player.position = p
+
+        // Head bob while walking + impact shake, applied to the camera pivot.
+        let moving = simd_length(delta) > 0.0005 && onGround
+        if moving && walkBobEnabled {
+            bobPhase += dt * (sprinting ? 11 : 7.5)
+        }
+        let bobTarget: Float = (moving && walkBobEnabled)
+            ? sinf(bobPhase) * (sprinting ? 0.09 : 0.05) : 0
+        bobOffset += (bobTarget - bobOffset) * min(1, dt * 12)
+        var shakeX: Float = 0
+        var shakeY: Float = 0
+        if shakeTime > 0 {
+            shakeTime -= dt
+            let amp = max(0, shakeTime) * 0.3
+            shakeX = sinf(Float(time) * 70) * amp
+            shakeY = cosf(Float(time) * 61) * amp
+        }
+        refs.pitch.position = [shakeX, Config.eyeHeight + bobOffset + shakeY, 0]
     }
 
     private func horizontalBlocked(x: Float, z: Float, feetY: Float, radius: Float,
@@ -475,7 +560,9 @@ final class GameEngine {
                 let to = unit.center - origin
                 let dist = simd_length(to)
                 if dist < 2.0 || (dist < 4.5 && simd_dot(to / dist, direction) > 0.25) {
-                    damage(unit, WeaponType.rapier.damage)
+                    // Shove survivors back; killed enemies get launched.
+                    unit.knockback += direction * 5
+                    damage(unit, WeaponType.rapier.damage, impulseFrom: origin)
                 }
             }
         case .slingshot:
@@ -514,7 +601,8 @@ final class GameEngine {
                 // Hit an enemy?
                 for unit in enemies where !unit.dead {
                     if simd_distance(pos, unit.center) < unit.kind.radius + 0.9 {
-                        damage(unit, WeaponType.slingshot.damage)
+                        unit.knockback += simd_normalize(proj.velocity) * 4
+                        damage(unit, WeaponType.slingshot.damage, impulseFrom: pos)
                         remove = true
                         break
                     }
@@ -545,13 +633,16 @@ final class GameEngine {
     private func updateEnemies(dt: Float, refs: SceneRefs) {
         let playerCenter = playerPos + SIMD3<Float>(0, 0.9, 0)
 
+        let camPos = cameraRay(refs).origin
         for unit in enemies where !unit.dead {
             if unit.kind.flies {
                 updateGlider(unit, dt: dt, refs: refs)
             } else {
                 updateGroundEnemy(unit, dt: dt, refs: refs, playerCenter: playerCenter)
             }
+            guard !unit.dead else { continue }
             unit.entity.position = unit.pos
+            updateHealthBar(unit, camPos: camPos)
         }
 
         let killed = enemies.contains { $0.dead }
@@ -570,16 +661,31 @@ final class GameEngine {
         if flatDist < 1.8 && abs(unit.pos.y - refs.beaconPos.y) < 2.5 {
             beaconHP -= 12
             lastDamagedAt = time
-            kill(unit, awardScrap: false)
+            kill(unit, awardScrap: false, impulse: [Float.random(in: -3...3), 5, Float.random(in: -3...3)])
             return
         }
 
         let dir = flatDist > 0.01 ? flat / flatDist : SIMD3<Float>(0, 0, 1)
         unit.pos += dir * unit.kind.speed * dt
+
+        // Knockback (slingshot hits shove gliders off course).
+        if simd_length_squared(unit.knockback) > 0.001 {
+            unit.pos += unit.knockback * dt
+            unit.knockback *= max(0, 1 - dt * 4)
+        }
+
+        // Smooth glide: gentle bob at cruise, and a capped descent rate when
+        // diving at the beacon — no more instant altitude snaps.
         let cruise: Float = 2.8 + sinf(Float(time) * 2 + unit.bobPhase) * 0.35
         let targetAlt: Float = flatDist < 6 ? max(refs.beaconPos.y, cruise - (6 - flatDist) * 0.35) : cruise
-        unit.pos.y += (targetAlt - unit.pos.y) * min(1, dt * 3)
-        faceDirection(unit, dir)
+        let maxClimb: Float = 1.2 * dt
+        let maxDescent: Float = 1.6 * dt
+        unit.pos.y += max(-maxDescent, min(maxClimb, targetAlt - unit.pos.y))
+
+        // Bank into the glide: pitch follows the vertical rate.
+        let heading = simd_quatf(angle: atan2f(-dir.x, -dir.z), axis: [0, 1, 0])
+        let dive = simd_quatf(angle: (targetAlt < unit.pos.y - 0.1) ? 0.25 : -0.05, axis: [1, 0, 0])
+        unit.entity.orientation = heading * dive
     }
 
     private func updateGroundEnemy(_ unit: EnemyUnit, dt: Float, refs: SceneRefs,
@@ -652,15 +758,37 @@ final class GameEngine {
                 faceDirection(unit, dir)
             }
 
-            // Snap to terrain so crawlers climb up and over books and keyboards.
-            unit.pos.y = max(0, groundHeight(x: unit.pos.x, z: unit.pos.z, feetY: unit.pos.y,
-                                             radius: unit.kind.radius, climb: 1.3, refs: refs))
+            // Knockback from hits, decaying quickly.
+            if simd_length_squared(unit.knockback) > 0.001 {
+                unit.pos.x += unit.knockback.x * dt
+                unit.pos.z += unit.knockback.z * dt
+                unit.knockback *= max(0, 1 - dt * 5)
+            }
+
+            // Terrain: climb up within step reach, otherwise fall with gravity
+            // (including straight off the desk edge).
+            let ground = groundHeight(x: unit.pos.x, z: unit.pos.z, feetY: unit.pos.y,
+                                      radius: unit.kind.radius, climb: 1.3, refs: refs)
+            if unit.pos.y > ground + 0.05 || ground <= -500 {
+                unit.verticalVel += Config.gravity * dt
+                unit.pos.y += unit.verticalVel * dt
+                if ground > -500, unit.pos.y <= ground {
+                    unit.pos.y = ground
+                    unit.verticalVel = 0
+                } else if unit.pos.y < -25 {
+                    // Tumbled off the desk — still counts as a kill.
+                    kill(unit, awardScrap: true, impulse: nil)
+                    return
+                }
+            } else {
+                unit.pos.y = ground
+                unit.verticalVel = 0
+            }
         }
 
         // Contact damage to the player.
         if unit.kind.playerDPS > 0, simd_distance(unit.center, playerCenter) < 1.6 {
-            playerHP -= unit.kind.playerDPS * Double(dt)
-            lastDamagedAt = time
+            hurtPlayer(unit.kind.playerDPS * Double(dt))
         }
     }
 
@@ -669,21 +797,80 @@ final class GameEngine {
         unit.entity.orientation = simd_quatf(angle: atan2f(-dir.x, -dir.z), axis: [0, 1, 0])
     }
 
-    private func damage(_ unit: EnemyUnit, _ amount: Double) {
+    private func damage(_ unit: EnemyUnit, _ amount: Double, impulseFrom: SIMD3<Float>? = nil) {
         guard !unit.dead else { return }
         unit.hp -= amount
         if unit.hp <= 0 {
-            kill(unit, awardScrap: true)
+            var impulse: SIMD3<Float>?
+            if let from = impulseFrom {
+                let away = unit.center - from
+                let flat = simd_length(SIMD3<Float>(away.x, 0, away.z))
+                let dir = flat > 0.01 ? SIMD3<Float>(away.x / flat, 0, away.z / flat) : SIMD3<Float>(0, 0, -1)
+                impulse = dir * Float.random(in: 4...7) + SIMD3<Float>(0, Float.random(in: 4...6), 0)
+            }
+            kill(unit, awardScrap: true, impulse: impulse)
         }
     }
 
-    private func kill(_ unit: EnemyUnit, awardScrap: Bool) {
+    private func kill(_ unit: EnemyUnit, awardScrap: Bool, impulse: SIMD3<Float>?) {
         guard !unit.dead else { return }
         unit.dead = true
         if awardScrap {
             scrap += unit.kind.scrapValue
         }
-        unit.entity.removeFromParent()
+        unit.healthBar?.removeFromParent()
+        // Launch the body into a tumble instead of blinking out of existence.
+        corpses.append(Corpse(entity: unit.entity, velocity: impulse ?? [0, 1.5, 0]))
+    }
+
+    private func updateCorpses(dt: Float) {
+        for corpse in corpses {
+            corpse.age += dt
+            corpse.velocity.y += Config.gravity * 0.7 * dt
+            corpse.entity.position += corpse.velocity * dt
+            corpse.entity.orientation = simd_quatf(angle: corpse.spinRate * corpse.age,
+                                                   axis: corpse.spinAxis) * corpse.baseRotation
+            if corpse.age > 1.2 {
+                corpse.entity.removeFromParent()
+            }
+        }
+        corpses.removeAll { $0.age > 1.2 }
+    }
+
+    /// Billboard health bar above a damaged enemy, always facing the camera.
+    private func updateHealthBar(_ unit: EnemyUnit, camPos: SIMD3<Float>) {
+        guard let bar = unit.healthBar, let fill = unit.healthFill else { return }
+        let hurt = unit.hp < unit.kind.maxHP
+        if bar.isEnabled != hurt { bar.isEnabled = hurt }
+        guard hurt else { return }
+        bar.position = unit.pos + SIMD3<Float>(0, unit.kind.centerLift * 2 + 0.9, 0)
+        bar.orientation = simd_quatf(angle: atan2f(camPos.x - unit.pos.x, camPos.z - unit.pos.z),
+                                     axis: [0, 1, 0])
+        let frac = Float(max(0, unit.hp / unit.kind.maxHP))
+        fill.scale = [frac, 1, 1]
+        fill.position.x = -0.63 * (1 - frac)
+    }
+
+    private func updateMapSnapshot(_ refs: SceneRefs) {
+        var snap = MapSnapshot()
+        if arMode {
+            let (origin, dir) = cameraRay(refs)
+            snap.playerX = origin.x
+            snap.playerZ = origin.z
+            snap.playerYaw = atan2f(-dir.x, -dir.z)
+        } else {
+            snap.playerX = playerPos.x
+            snap.playerZ = playerPos.z
+            snap.playerYaw = yaw
+        }
+        snap.enemies = enemies.map {
+            MapSnapshot.Dot(x: $0.pos.x, z: $0.pos.z,
+                            flies: $0.kind.flies, small: $0.kind == .swarmer)
+        }
+        snap.pins = refs.interactables.filter { !$0.converted }
+            .map { SIMD2($0.aimCenter.x, $0.aimCenter.z) }
+        snap.beacon = SIMD2(refs.beaconPos.x, refs.beaconPos.z)
+        mapSnapshot = snap
     }
 
     private func nearestEnemy(to point: SIMD3<Float>, maxDist: Float) -> EnemyUnit? {
@@ -810,13 +997,25 @@ final class GameEngine {
         pos.x += Float.random(in: -1.2...1.2)
         pos.z += Float.random(in: -0.8...0.8)
         if kind.flies {
-            // Gliders launch from beyond the desk edge, already airborne.
-            pos = SIMD3<Float>(pos.x * 1.25, 4.5, pos.z * 1.25)
+            // Gliders launch from beyond the desk edge at cruise altitude —
+            // spawning higher made them visibly plummet on arrival.
+            pos = SIMD3<Float>(pos.x * 1.25, 2.8, pos.z * 1.25)
+        } else {
+            // Ground spawns must be on the desk, or they'd fall immediately
+            // now that enemies obey gravity.
+            pos.x = max(-Config.deskHalfX + 1.2, min(Config.deskHalfX - 1.2, pos.x))
+            pos.z = max(-Config.deskHalfZ + 1.0, min(Config.deskHalfZ - 1.0, pos.z))
         }
         let entity = DeskScene.makeEnemy(kind)
         entity.position = pos
         refs.dynamicRoot.addChild(entity)
-        enemies.append(EnemyUnit(kind: kind, entity: entity, pos: pos))
+
+        let unit = EnemyUnit(kind: kind, entity: entity, pos: pos)
+        let (bar, fill) = DeskScene.makeHealthBar()
+        refs.dynamicRoot.addChild(bar)
+        unit.healthBar = bar
+        unit.healthFill = fill
+        enemies.append(unit)
     }
 
     private func syncEnemiesRemaining() {

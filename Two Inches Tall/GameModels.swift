@@ -170,6 +170,26 @@ enum Waves {
     ]
 }
 
+// MARK: - Minimap
+
+/// Lightweight per-frame snapshot of positions for the 2D overhead map.
+/// Read by the HUD via TimelineView, so it's intentionally not observable.
+struct MapSnapshot {
+    struct Dot {
+        var x: Float
+        var z: Float
+        var flies: Bool
+        var small: Bool
+    }
+
+    var playerX: Float = 0
+    var playerZ: Float = 9
+    var playerYaw: Float = 0
+    var enemies: [Dot] = []
+    var pins: [SIMD2<Float>] = []
+    var beacon = SIMD2<Float>(0, 2)
+}
+
 // MARK: - Collision
 
 /// Axis-aligned box used for desk-object collision. Gameplay rule: a box whose
