@@ -1,0 +1,398 @@
+//
+//  HUDView.swift
+//  Two Inches Tall
+//
+//  In-game HUD: vitals, wave status, scrap, crosshair, action buttons,
+//  the convert prompt, and the menu / end-of-game overlays.
+//
+
+import SwiftUI
+import ARKit
+
+struct HUDView: View {
+    let engine: GameEngine
+
+    var body: some View {
+        ZStack {
+            crosshair
+            topBar
+            centerMessages
+            bottomLeftVitals
+            bottomRightActions
+            convertPrompt
+        }
+        .allowsHitTesting(true)
+    }
+
+    // MARK: Pieces
+
+    private var crosshair: some View {
+        ZStack {
+            Circle().stroke(.white.opacity(0.7), lineWidth: 1.5)
+                .frame(width: 18, height: 18)
+            Circle().fill(.white.opacity(0.9))
+                .frame(width: 3, height: 3)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var topBar: some View {
+        VStack {
+            HStack(spacing: 10) {
+                chip {
+                    Label("Wave \(max(engine.waveNumber, 1))/3", systemImage: "flag.fill")
+                }
+                chip {
+                    Label("\(engine.enemiesRemaining)", systemImage: "ant.fill")
+                }
+                Spacer()
+                beaconBar
+                chip {
+                    Label("\(engine.scrap)", systemImage: "gearshape.2.fill")
+                        .foregroundStyle(.yellow)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            Spacer()
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var beaconBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "house.fill")
+                .foregroundStyle(.cyan)
+            bar(value: engine.beaconHP / Config.beaconMaxHP, color: .cyan, width: 120)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.black.opacity(0.4), in: Capsule())
+    }
+
+    private var centerMessages: some View {
+        VStack(spacing: 10) {
+            Spacer().frame(height: 60)
+            if let message = engine.message {
+                Text(message)
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                    .transition(.opacity)
+            }
+            if let countdown = engine.countdown {
+                Text("Next wave in \(countdown)")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+            Spacer()
+        }
+        .foregroundStyle(.white)
+        .allowsHitTesting(false)
+    }
+
+    private var bottomLeftVitals: some View {
+        VStack {
+            Spacer()
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "heart.fill").foregroundStyle(.green)
+                        bar(value: engine.playerHP / Config.playerMaxHP, color: .green, width: 130)
+                    }
+                    if engine.arMode {
+                        Label("Move your iPhone to aim — get low to the desk to fight!",
+                              systemImage: "iphone.gen3.motion")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.45), in: Capsule())
+                    } else {
+                        // Sprint: hold to run.
+                        Text("SPRINT")
+                            .font(.caption.weight(.heavy))
+                            .foregroundStyle(engine.sprinting ? .black : .white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(engine.sprinting ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.45)),
+                                        in: Capsule())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { _ in engine.sprinting = true }
+                                    .onEnded { _ in engine.sprinting = false }
+                            )
+                    }
+                }
+                Spacer()
+            }
+            .padding(.leading, 20)
+            .padding(.bottom, 130)
+        }
+    }
+
+    private var bottomRightActions: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(alignment: .trailing, spacing: 12) {
+                    HStack(spacing: 12) {
+                        actionButton(symbol: "arrow.triangle.2.circlepath",
+                                     label: "SWAP") {
+                            engine.swapWeapon()
+                        }
+                        if !engine.arMode {
+                            actionButton(symbol: "arrow.up", label: "JUMP") {
+                                engine.requestJump()
+                            }
+                        }
+                    }
+                    attackButton
+                }
+            }
+            .padding(.trailing, 20)
+            .padding(.bottom, 30)
+        }
+    }
+
+    private var attackButton: some View {
+        Button {
+            engine.requestAttack()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(.black.opacity(0.5))
+                    .frame(width: 86, height: 86)
+                Circle()
+                    .trim(from: 0, to: engine.attackReady)
+                    .stroke(engine.attackReady >= 1 ? Color.orange : Color.gray,
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 86, height: 86)
+                VStack(spacing: 2) {
+                    Image(systemName: engine.currentWeapon.symbol)
+                        .font(.title2)
+                    Text(engine.currentWeapon == .rapier ? "STAB" : "FIRE")
+                        .font(.caption2.weight(.heavy))
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var convertPrompt: some View {
+        VStack {
+            Spacer()
+            if let prompt = engine.convertPrompt {
+                Button {
+                    engine.convertCurrent()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bolt.fill")
+                        Text(prompt.title)
+                            .font(.subheadline.weight(.bold))
+                        Label("\(prompt.cost)", systemImage: "gearshape.2.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(prompt.affordable ? .yellow : .red)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(prompt.affordable ? Color.orange.opacity(0.85) : Color.black.opacity(0.6),
+                                in: Capsule())
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .disabled(!prompt.affordable)
+            }
+            Spacer().frame(height: 140)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func bar(value: Double, color: Color, width: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.2))
+            Capsule().fill(color)
+                .frame(width: max(0, width * value))
+        }
+        .frame(width: width, height: 10)
+    }
+
+    private func chip(@ViewBuilder content: () -> some View) -> some View {
+        content()
+            .font(.footnote.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.4), in: Capsule())
+    }
+
+    private func actionButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                    .font(.headline)
+                Text(label)
+                    .font(.caption2.weight(.heavy))
+            }
+            .foregroundStyle(.white)
+            .frame(width: 58, height: 58)
+            .background(.black.opacity(0.5), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Menu overlay
+
+struct MenuOverlay: View {
+    let engine: GameEngine
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0.45)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Text("TWO INCHES TALL")
+                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .foregroundStyle(.cyan)
+                    Text("You are 2 inches tall. The desk is the battlefield.")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
+                    instructionRow("figure.run", "Hold SPRINT, tap JUMP — climb the book stairs")
+                    instructionRow("arrow.triangle.2.circlepath", "SWAP between toothpick rapier and slingshot")
+                    instructionRow("bolt.fill", "Aim at the LAMP, MUG, or CABLE and convert them into defenses")
+                    instructionRow("house.fill", "Survive 3 waves. Protect the Home Beacon.")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .padding(18)
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+
+                Button {
+                    engine.launch(ar: false)
+                } label: {
+                    Text("START · VIRTUAL DESK")
+                        .font(.title3.weight(.black))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 14)
+                        .background(.cyan, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.launch(ar: true)
+                } label: {
+                    Label("PLAY ON YOUR REAL DESK · AR", systemImage: "arkit")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(arSupported ? .black : .gray)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 13)
+                        .background(arSupported ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.15)),
+                                    in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!arSupported)
+
+                Text(arSupported
+                     ? "AR: ARKit scans for a flat surface and anchors the battlefield to it. Your phone becomes the tiny hero — physically lean down to desk level to fight."
+                     : "AR mode needs a real device with a camera (not the Simulator).")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: 420)
+            }
+            .padding()
+        }
+    }
+
+    private var arSupported: Bool {
+        ARWorldTrackingConfiguration.isSupported
+    }
+
+    private func instructionRow(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .frame(width: 24)
+                .foregroundStyle(.cyan)
+            Text(text)
+        }
+    }
+}
+
+// MARK: - End-of-game overlay
+
+struct EndOverlay: View {
+    let engine: GameEngine
+    let title: String
+    let subtitle: String
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Text(title)
+                    .font(.system(size: 44, weight: .black, design: .rounded))
+                    .foregroundStyle(tint)
+                Text(subtitle)
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.9))
+                HStack(spacing: 14) {
+                    statChip("flag.fill", "Wave \(engine.waveNumber)")
+                    statChip("gearshape.2.fill", "\(engine.scrap) scrap")
+                    statChip("house.fill", "\(Int(engine.beaconHP))% beacon")
+                }
+                HStack(spacing: 14) {
+                    Button {
+                        engine.startGame()
+                    } label: {
+                        Text("PLAY AGAIN")
+                            .font(.title3.weight(.black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 40)
+                            .padding(.vertical, 13)
+                            .background(tint, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        engine.backToMenu()
+                    } label: {
+                        Text("MENU")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 13)
+                            .background(.white.opacity(0.15), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+    }
+
+    private func statChip(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.white.opacity(0.12), in: Capsule())
+    }
+}
