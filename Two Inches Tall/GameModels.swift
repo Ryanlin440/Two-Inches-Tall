@@ -167,12 +167,66 @@ struct WaveSpec {
     let swarmers: Int
 }
 
+// MARK: - Levels
+
+enum LevelID: String, CaseIterable {
+    case desk
+    case bookshelf
+    case nightstand
+
+    var displayName: String {
+        switch self {
+        case .desk: return "Cluttered Desk"
+        case .bookshelf: return "Bookshelf Ledge"
+        case .nightstand: return "Nightstand"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .desk: return "The classic battlefield"
+        case .bookshelf: return "A long, narrow ledge — watch your step"
+        case .nightstand: return "Tiny arena, endless swarm"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .desk: return "keyboard"
+        case .bookshelf: return "books.vertical.fill"
+        case .nightstand: return "lamp.table.fill"
+        }
+    }
+
+    var bestWaveKey: String { "bestWave.\(rawValue)" }
+}
+
 enum Waves {
-    static let all: [WaveSpec] = [
-        WaveSpec(crawlers: 5, gliders: 0, swarmers: 0),
-        WaveSpec(crawlers: 6, gliders: 3, swarmers: 0),
-        WaveSpec(crawlers: 8, gliders: 4, swarmers: 6),
-    ]
+    static func table(for level: LevelID) -> [WaveSpec] {
+        switch level {
+        case .desk:
+            return [
+                WaveSpec(crawlers: 5, gliders: 0, swarmers: 0),
+                WaveSpec(crawlers: 6, gliders: 3, swarmers: 0),
+                WaveSpec(crawlers: 8, gliders: 4, swarmers: 6),
+            ]
+        case .bookshelf:
+            return [
+                WaveSpec(crawlers: 6, gliders: 0, swarmers: 0),
+                WaveSpec(crawlers: 6, gliders: 3, swarmers: 0),
+                WaveSpec(crawlers: 8, gliders: 4, swarmers: 4),
+                WaveSpec(crawlers: 10, gliders: 5, swarmers: 8),
+            ]
+        case .nightstand:
+            return [
+                WaveSpec(crawlers: 6, gliders: 0, swarmers: 2),
+                WaveSpec(crawlers: 8, gliders: 3, swarmers: 4),
+                WaveSpec(crawlers: 8, gliders: 5, swarmers: 6),
+                WaveSpec(crawlers: 10, gliders: 6, swarmers: 8),
+                WaveSpec(crawlers: 12, gliders: 8, swarmers: 10),
+            ]
+        }
+    }
 }
 
 // MARK: - Minimap

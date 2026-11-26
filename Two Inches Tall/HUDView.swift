@@ -62,7 +62,8 @@ struct HUDView: View {
         VStack {
             HStack(spacing: 10) {
                 chip {
-                    Label("Wave \(max(engine.waveNumber, 1))/3", systemImage: "flag.fill")
+                    Label("Wave \(max(engine.waveNumber, 1))/\(Waves.table(for: engine.level).count)",
+                          systemImage: "flag.fill")
                 }
                 chip {
                     Label("\(engine.enemiesRemaining)", systemImage: "ant.fill")
@@ -322,12 +323,12 @@ struct MinimapView: View {
         TimelineView(.animation) { _ in
             Canvas { ctx, size in
                 let snap = engine.mapSnapshot
-                let sx = size.width / CGFloat(Config.deskHalfX * 2)
-                let sy = size.height / CGFloat(Config.deskHalfZ * 2)
+                let sx = size.width / CGFloat(engine.arenaHalfX * 2)
+                let sy = size.height / CGFloat(engine.arenaHalfZ * 2)
 
                 func point(_ x: Float, _ z: Float) -> CGPoint {
-                    CGPoint(x: (CGFloat(x) + CGFloat(Config.deskHalfX)) * sx,
-                            y: (CGFloat(z) + CGFloat(Config.deskHalfZ)) * sy)
+                    CGPoint(x: (CGFloat(x) + CGFloat(engine.arenaHalfX)) * sx,
+                            y: (CGFloat(z) + CGFloat(engine.arenaHalfZ)) * sy)
                 }
 
                 // Desk background.
@@ -336,8 +337,8 @@ struct MinimapView: View {
 
                 // Furniture footprints.
                 for rect in engine.mapObstacles {
-                    let r = CGRect(x: (rect.minX + CGFloat(Config.deskHalfX)) * sx,
-                                   y: (rect.minY + CGFloat(Config.deskHalfZ)) * sy,
+                    let r = CGRect(x: (rect.minX + CGFloat(engine.arenaHalfX)) * sx,
+                                   y: (rect.minY + CGFloat(engine.arenaHalfZ)) * sy,
                                    width: rect.width * sx,
                                    height: rect.height * sy)
                     ctx.fill(Path(r), with: .color(.white.opacity(0.22)))
@@ -428,14 +429,21 @@ struct MenuOverlay: View {
                 VStack(alignment: .leading, spacing: 8) {
                     instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
                     instructionRow("figure.run", "Hold SPRINT, tap JUMP — climb the book stairs")
-                    instructionRow("arrow.triangle.2.circlepath", "SWAP between toothpick rapier and slingshot")
+                    instructionRow("arrow.triangle.2.circlepath", "SWAP weapons · scavenge pens & pencils to dual-wield")
                     instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
-                    instructionRow("house.fill", "Survive 3 waves. Protect the Home Beacon.")
+                    instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                 }
                 .font(.subheadline)
                 .foregroundStyle(.white)
                 .padding(18)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+
+                // Level select.
+                HStack(spacing: 10) {
+                    ForEach(LevelID.allCases, id: \.self) { level in
+                        levelCard(level)
+                    }
+                }
 
                 Button {
                     engine.launch(ar: false)
@@ -480,6 +488,38 @@ struct MenuOverlay: View {
 
     private var arSupported: Bool {
         ARWorldTrackingConfiguration.isSupported
+    }
+
+    private func levelCard(_ level: LevelID) -> some View {
+        let selected = engine.level == level
+        let waveCount = Waves.table(for: level).count
+        let best = engine.bestWave(for: level)
+        return Button {
+            engine.level = level
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: level.symbol)
+                    .font(.title3)
+                Text(level.displayName)
+                    .font(.caption.weight(.heavy))
+                    .multilineTextAlignment(.center)
+                Text("\(waveCount) waves")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.65))
+                Text(best >= waveCount ? "CLEARED ✓" : (best > 0 ? "Best: wave \(best)" : "Unplayed"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(best >= waveCount ? .green : .orange)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 118, height: 96)
+            .background(selected ? Color.cyan.opacity(0.25) : Color.white.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(selected ? .cyan : .white.opacity(0.2), lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func instructionRow(_ symbol: String, _ text: String) -> some View {

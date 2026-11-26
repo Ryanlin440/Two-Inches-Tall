@@ -110,6 +110,15 @@ final class GameEngine {
     var arSurfaceFound = false
     /// Bumped to force SwiftUI to recreate the RealityView when switching modes.
     var sceneToken = 0
+    /// Level chosen on the menu; the scene rebuilds when it changes.
+    var level: LevelID = .desk
+
+    // Arena dimensions for the current level (movement bounds and minimap).
+    @ObservationIgnored var arenaHalfX: Float = 22
+    @ObservationIgnored var arenaHalfZ: Float = 12
+    @ObservationIgnored private var builtLevel: LevelID?
+
+    private var waveTable: [WaveSpec] { Waves.table(for: level) }
 
     // MARK: - Input (written by gesture handlers, read by the loop)
 
@@ -180,8 +189,11 @@ final class GameEngine {
     // MARK: - Scene setup
 
     func build(content: inout RealityViewCameraContent) {
-        let refs = DeskScene.build(includeEnvironment: !arMode)
+        let refs = DeskScene.build(level: level, includeEnvironment: !arMode)
         self.refs = refs
+        builtLevel = level
+        arenaHalfX = DeskScene.layout.halfX
+        arenaHalfZ = DeskScene.layout.halfZ
 
         if arMode {
             content.camera = .spatialTracking
@@ -245,14 +257,24 @@ final class GameEngine {
         }
     }
 
-    /// Entry point from the menu: rebuilds the scene if the mode changed.
+    /// Entry point from the menu: rebuilds the scene if the mode or level changed.
     func launch(ar: Bool) {
-        if ar != arMode || refs == nil {
+        if ar != arMode || level != builtLevel || refs == nil {
             arMode = ar
             pendingAutoStart = true
             sceneToken += 1
         } else {
             startGame()
+        }
+    }
+
+    func bestWave(for level: LevelID) -> Int {
+        UserDefaults.standard.integer(forKey: level.bestWaveKey)
+    }
+
+    private func recordBestWave(_ cleared: Int) {
+        if cleared > bestWave(for: level) {
+            UserDefaults.standard.set(cleared, forKey: level.bestWaveKey)
         }
     }
 
@@ -504,8 +526,8 @@ final class GameEngine {
     private func groundHeight(x: Float, z: Float, feetY: Float, radius: Float,
                               climb: Float, refs: SceneRefs) -> Float {
         var ground: Float = -1000
-        if abs(x) <= Config.deskHalfX + radius * 0.5,
-           abs(z) <= Config.deskHalfZ + radius * 0.5 {
+        if abs(x) <= arenaHalfX + radius * 0.5,
+           abs(z) <= arenaHalfZ + radius * 0.5 {
             ground = 0
         }
         for boxC in allColliders where boxC.overlapsXZ(x: x, z: z, radius: radius * 0.8) {
@@ -589,8 +611,8 @@ final class GameEngine {
         let flatDir = flatLen > 0.01 ? SIMD3<Float>(dir.x / flatLen, 0, dir.z / flatLen) : SIMD3<Float>(0, 0, -1)
         let base = arMode ? origin : playerPos
         var target = base + flatDir * 3.5
-        target.x = max(-Config.deskHalfX + 1.2, min(Config.deskHalfX - 1.2, target.x))
-        target.z = max(-Config.deskHalfZ + 1.0, min(Config.deskHalfZ - 1.0, target.z))
+        target.x = max(-arenaHalfX + 1.2, min(arenaHalfX - 1.2, target.x))
+        target.z = max(-arenaHalfZ + 1.0, min(arenaHalfZ - 1.0, target.z))
         let ground = max(0, groundHeight(x: target.x, z: target.z, feetY: 50,
                                          radius: 0.8, climb: 100, refs: refs))
 
@@ -751,7 +773,7 @@ final class GameEngine {
             }
             if !remove {
                 // Hit the desk surface or furniture?
-                if pos.y < 0.1 && abs(pos.x) < Config.deskHalfX && abs(pos.z) < Config.deskHalfZ {
+                if pos.y < 0.1 && abs(pos.x) < arenaHalfX && abs(pos.z) < arenaHalfZ {
                     remove = true
                 } else {
                     for boxC in allColliders where boxC.contains(pos) {
@@ -1109,7 +1131,8 @@ final class GameEngine {
         case .active:
             if enemies.isEmpty {
                 scrap += Config.waveClearBonus
-                if waveNumber >= Waves.all.count {
+                recordBestWave(waveNumber)
+                if waveNumber >= waveTable.count {
                     phase = .victory
                     message = nil
                     countdown = nil
@@ -1123,7 +1146,7 @@ final class GameEngine {
 
     private func startWave(_ refs: SceneRefs) {
         waveNumber += 1
-        let spec = Waves.all[waveNumber - 1]
+        let spec = waveTable[waveNumber - 1]
         var queue: [EnemyKind] = []
         queue.append(contentsOf: Array(repeating: EnemyKind.crawler, count: spec.crawlers))
         queue.append(contentsOf: Array(repeating: EnemyKind.glider, count: spec.gliders))
@@ -1144,8 +1167,8 @@ final class GameEngine {
         } else {
             // Ground spawns must be on the desk, or they'd fall immediately
             // now that enemies obey gravity.
-            pos.x = max(-Config.deskHalfX + 1.2, min(Config.deskHalfX - 1.2, pos.x))
-            pos.z = max(-Config.deskHalfZ + 1.0, min(Config.deskHalfZ - 1.0, pos.z))
+            pos.x = max(-arenaHalfX + 1.2, min(arenaHalfX - 1.2, pos.x))
+            pos.z = max(-arenaHalfZ + 1.0, min(arenaHalfZ - 1.0, pos.z))
         }
         let entity = DeskScene.makeEnemy(kind)
         entity.position = pos

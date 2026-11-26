@@ -110,14 +110,104 @@ struct SceneRefs {
 
 enum DeskScene {
 
-    // Key layout positions, shared between visuals and gameplay.
-    static let beaconPos = SIMD3<Float>(0, 0, 2)
-    static let mugPos = SIMD3<Float>(8, 0, -4)
-    static let lampBasePos = SIMD3<Float>(16, 0, -8)
-    static let lampHeadPos = SIMD3<Float>(13.5, 10, -6.5)
-    static let cableA = SIMD3<Float>(-2, 0, -9.3)
-    static let cableB = SIMD3<Float>(10, 0, -10.2)
-    static let playerSpawn = SIMD3<Float>(0, 0, 9)
+    /// Per-level arena description. All builders read from `layout`, so a new
+    /// level is just a new set of positions.
+    struct Layout {
+        var halfX: Float
+        var halfZ: Float
+        var playerSpawn: SIMD3<Float>
+        var beaconPos: SIMD3<Float>
+        var mugPos: SIMD3<Float>
+        var lampBasePos: SIMD3<Float>
+        var lampHeadPos: SIMD3<Float>
+        var cablePoints: [SIMD3<Float>]
+        var hasKeyboard: Bool
+        var keyboardCenter: SIMD3<Float>
+        /// (position, size, yaw) per book.
+        var books: [(SIMD3<Float>, SIMD3<Float>, Float)]
+        var pickupSpots: [(PickupObject.Kind, SIMD3<Float>)]
+
+        var cableA: SIMD3<Float> { cablePoints.first ?? .zero }
+        var cableB: SIMD3<Float> { cablePoints.last ?? .zero }
+
+        static func make(for level: LevelID) -> Layout {
+            switch level {
+            case .desk:
+                return Layout(
+                    halfX: 22, halfZ: 12,
+                    playerSpawn: [0, 0, 9],
+                    beaconPos: [0, 0, 2],
+                    mugPos: [8, 0, -4],
+                    lampBasePos: [16, 0, -8],
+                    lampHeadPos: [13.5, 10, -6.5],
+                    cablePoints: [[-2, 0, -9.3], [1, 0, -9.7], [4, 0, -10.0], [7, 0, -9.8], [10, 0, -10.2]],
+                    hasKeyboard: true,
+                    keyboardCenter: [-6, 0.45, 7],
+                    books: [
+                        ([-13.0, 0.55, -5.0], [8.5, 1.1, 6.0], 0.10),
+                        ([-12.2, 1.65, -4.4], [8.0, 1.1, 5.6], -0.08),
+                        ([-11.5, 2.75, -3.8], [7.4, 1.1, 5.2], 0.14),
+                    ],
+                    pickupSpots: [
+                        (.pencil, [14, 0, 6]), (.pen, [-16, 0, -2]),
+                        (.eraser, [-17, 0, 3]), (.eraser, [5, 0, 8.5]), (.die, [12, 0, 2]),
+                    ])
+            case .bookshelf:
+                return Layout(
+                    halfX: 26, halfZ: 7,
+                    playerSpawn: [21, 0, 3],
+                    beaconPos: [0, 0, 0],
+                    mugPos: [-14, 0, 2],
+                    lampBasePos: [20, 0, -3.5],
+                    lampHeadPos: [17.5, 10, -2],
+                    cablePoints: [[-22, 0, 4.5], [-18, 0, 5.0], [-14, 0, 5.2], [-10, 0, 4.8]],
+                    hasKeyboard: false,
+                    keyboardCenter: .zero,
+                    books: [
+                        ([-5, 0.55, -3.5], [7.5, 1.1, 5.0], 0.05),
+                        ([-4.4, 1.65, -3.2], [7.0, 1.1, 4.6], -0.1),
+                        ([7, 0.55, 3.5], [7.5, 1.1, 5.0], -0.06),
+                        ([7.6, 1.65, 3.1], [6.8, 1.1, 4.6], 0.1),
+                        ([12, 0.55, -3.5], [6.5, 1.1, 4.6], 0.08),
+                    ],
+                    pickupSpots: [
+                        (.pencil, [16, 0, 4]), (.pen, [-19, 0, -2.5]),
+                        (.eraser, [2, 0, 4.5]), (.eraser, [-9, 0, -4]), (.die, [11, 0, 0]),
+                    ])
+            case .nightstand:
+                return Layout(
+                    halfX: 11, halfZ: 9,
+                    playerSpawn: [0, 0, 7],
+                    beaconPos: [0, 0, 1.5],
+                    mugPos: [6, 0, 4],
+                    lampBasePos: [0, 0, -5],
+                    lampHeadPos: [-2, 10, -3.5],
+                    cablePoints: [[-8, 0, -6], [-4, 0, -6.8], [0, 0, -7.2], [4, 0, -6.8]],
+                    hasKeyboard: false,
+                    keyboardCenter: .zero,
+                    books: [
+                        ([-6.5, 0.55, 3], [6.5, 1.1, 4.6], 0.12),
+                        ([-6.0, 1.65, 3.4], [6.0, 1.1, 4.2], -0.1),
+                    ],
+                    pickupSpots: [
+                        (.pencil, [7.5, 0, -2]), (.pen, [-8, 0, 0]),
+                        (.eraser, [4, 0, 7]), (.die, [8, 0, 6.5]),
+                    ])
+            }
+        }
+    }
+
+    /// Active layout — set by build(level:) before any geometry is created.
+    static private(set) var layout = Layout.make(for: .desk)
+
+    // Convenience accessors so gameplay code reads naturally.
+    static var beaconPos: SIMD3<Float> { layout.beaconPos }
+    static var mugPos: SIMD3<Float> { layout.mugPos }
+    static var lampBasePos: SIMD3<Float> { layout.lampBasePos }
+    static var lampHeadPos: SIMD3<Float> { layout.lampHeadPos }
+    static var cableA: SIMD3<Float> { layout.cableA }
+    static var cableB: SIMD3<Float> { layout.cableB }
+    static var playerSpawn: SIMD3<Float> { layout.playerSpawn }
 
     // MARK: - Material helpers
 
@@ -161,10 +251,12 @@ enum DeskScene {
 
     // MARK: - Scene assembly
 
-    /// Builds the arena. With `includeEnvironment: false` (AR tabletop mode)
-    /// the virtual room, desk slab, and sun lighting are omitted — the real
-    /// desk seen through the camera takes their place.
-    static func build(includeEnvironment: Bool = true) -> SceneRefs {
+    /// Builds the arena for a level. With `includeEnvironment: false` (AR
+    /// tabletop mode) the virtual room, desk slab, and sun lighting are
+    /// omitted — the real desk seen through the camera takes their place.
+    static func build(level: LevelID = .desk, includeEnvironment: Bool = true) -> SceneRefs {
+        layout = Layout.make(for: level)
+
         let root = Entity()
         let dynamicRoot = Entity()
         root.addChild(dynamicRoot)
@@ -177,7 +269,9 @@ enum DeskScene {
         } else {
             buildArMat(root)
         }
-        buildKeyboard(root, colliders: &colliders)
+        if layout.hasKeyboard {
+            buildKeyboard(root, colliders: &colliders)
+        }
         buildMug(root, colliders: &colliders)
         buildBooks(root, colliders: &colliders)
         let (lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
@@ -201,7 +295,7 @@ enum DeskScene {
         ]
 
         // Floating pins that show players what can be converted.
-        let markerHeights: [Interactable.Kind: Float] = [.lamp: 14.2, .mug: 6.0, .cable: 3.0]
+        let markerHeights: [Interactable.Kind: Float] = [.lamp: lampHeadPos.y + 4.2, .mug: 6.0, .cable: 3.0]
         for interactable in interactables {
             let baseY = markerHeights[interactable.kind] ?? 5
             let marker = makeConvertMarker()
@@ -211,11 +305,13 @@ enum DeskScene {
             interactable.markerBaseY = baseY
         }
 
-        // Enemy entry points around the desk edge.
+        // Enemy entry points: corners and mid-edges of the arena.
+        let ex = layout.halfX - 1
+        let ez = layout.halfZ - 1
         let spawnPoints: [SIMD3<Float>] = [
-            [-21, 0, -11], [0, 0, -11.3], [21, 0, -11],
-            [-21, 0, 11], [0, 0, 11.3], [21, 0, 11],
-            [-21.3, 0, 0], [21.3, 0, 0],
+            [-ex, 0, -ez], [0, 0, -ez], [ex, 0, -ez],
+            [-ex, 0, ez], [0, 0, ez], [ex, 0, ez],
+            [-ex, 0, 0], [ex, 0, 0],
         ]
 
         return SceneRefs(root: root, dynamicRoot: dynamicRoot,
@@ -248,8 +344,8 @@ enum DeskScene {
     private static func buildArMat(_ root: Entity) {
         var mat = UnlitMaterial(color: UIColor(red: 0.1, green: 0.2, blue: 0.3, alpha: 1))
         mat.blending = .transparent(opacity: .init(floatLiteral: 0.25))
-        let slab = ModelEntity(mesh: .generateBox(width: Config.deskHalfX * 2, height: 0.06,
-                                                  depth: Config.deskHalfZ * 2),
+        let slab = ModelEntity(mesh: .generateBox(width: layout.halfX * 2, height: 0.06,
+                                                  depth: layout.halfZ * 2),
                                materials: [mat])
         slab.position = [0, -0.03, 0]
         root.addChild(slab)
@@ -259,17 +355,17 @@ enum DeskScene {
         let wood = matte(UIColor(red: 0.45, green: 0.31, blue: 0.19, alpha: 1), roughness: 0.7)
         let legMat = matte(UIColor(red: 0.32, green: 0.22, blue: 0.14, alpha: 1))
         // Desk top surface sits at y = 0.
-        root.addChild(box([Config.deskHalfX * 2, 2, Config.deskHalfZ * 2], wood, at: [0, -1, 0]))
+        root.addChild(box([layout.halfX * 2, 2, layout.halfZ * 2], wood, at: [0, -1, 0]))
         for sx: Float in [-1, 1] {
             for sz: Float in [-1, 1] {
                 root.addChild(box([2.5, 24, 2.5], legMat,
-                                  at: [sx * (Config.deskHalfX - 2), -14, sz * (Config.deskHalfZ - 2)]))
+                                  at: [sx * (layout.halfX - 2), -14, sz * (layout.halfZ - 2)]))
             }
         }
     }
 
     private static func buildKeyboard(_ root: Entity, colliders: inout [BoxCollider]) {
-        let basePos = SIMD3<Float>(-6, 0.45, 7)
+        let basePos = layout.keyboardCenter
         let baseSize = SIMD3<Float>(15.6, 0.9, 5.2)
         let base = box(baseSize, matte(UIColor(white: 0.22, alpha: 1), roughness: 0.6), at: basePos)
         root.addChild(base)
@@ -305,12 +401,17 @@ enum DeskScene {
     }
 
     private static func buildBooks(_ root: Entity, colliders: inout [BoxCollider]) {
-        // Three stacked books form a climbable staircase up to a sniper perch.
-        let specs: [(SIMD3<Float>, SIMD3<Float>, Float, UIColor)] = [
-            ([-13.0, 0.55, -5.0], [8.5, 1.1, 6.0], 0.10, UIColor(red: 0.2, green: 0.35, blue: 0.55, alpha: 1)),
-            ([-12.2, 1.65, -4.4], [8.0, 1.1, 5.6], -0.08, UIColor(red: 0.5, green: 0.2, blue: 0.2, alpha: 1)),
-            ([-11.5, 2.75, -3.8], [7.4, 1.1, 5.2], 0.14, UIColor(red: 0.22, green: 0.42, blue: 0.25, alpha: 1)),
+        // Stacked books form climbable staircases and cover.
+        let palette: [UIColor] = [
+            UIColor(red: 0.2, green: 0.35, blue: 0.55, alpha: 1),
+            UIColor(red: 0.5, green: 0.2, blue: 0.2, alpha: 1),
+            UIColor(red: 0.22, green: 0.42, blue: 0.25, alpha: 1),
+            UIColor(red: 0.5, green: 0.4, blue: 0.2, alpha: 1),
+            UIColor(red: 0.35, green: 0.25, blue: 0.45, alpha: 1),
         ]
+        let specs = layout.books.enumerated().map { index, book in
+            (book.0, book.1, book.2, palette[index % palette.count])
+        }
         for (pos, size, yawAngle, color) in specs {
             let book = box(size, matte(color, roughness: 0.75), at: pos, yaw: yawAngle)
             // Pages: a slightly inset white band.
@@ -353,13 +454,9 @@ enum DeskScene {
     }
 
     private static func buildCable(_ root: Entity) {
-        // A charging cable snaking along the back edge of the desk.
+        // A charging cable snaking along one edge of the arena.
         let rubber = matte(UIColor(white: 0.92, alpha: 1), roughness: 0.6)
-        let pts: [SIMD3<Float>] = [
-            cableA,
-            [1, 0, -9.7], [4, 0, -10.0], [7, 0, -9.8],
-            cableB,
-        ]
+        let pts = layout.cablePoints
         for i in 0..<(pts.count - 1) {
             let a = pts[i] + SIMD3<Float>(0, 0.22, 0)
             let b = pts[i + 1] + SIMD3<Float>(0, 0.22, 0)
@@ -385,11 +482,16 @@ enum DeskScene {
             pickups.append(PickupObject(kind: kind, entity: entity, position: position))
         }
 
-        register(.pencil, makePencilModel(), at: [14, 0, 6])
-        register(.pen, makePenModel(), at: [-16, 0, -2])
-        register(.eraser, makeEraserModel(), at: [-17, 0, 3])
-        register(.eraser, makeEraserModel(), at: [5, 0, 8.5])
-        register(.die, makeDieModel(), at: [12, 0, 2])
+        for (kind, spot) in layout.pickupSpots {
+            let model: Entity
+            switch kind {
+            case .pencil: model = makePencilModel()
+            case .pen: model = makePenModel()
+            case .eraser: model = makeEraserModel()
+            case .die: model = makeDieModel()
+            }
+            register(kind, model, at: spot)
+        }
         return pickups
     }
 
