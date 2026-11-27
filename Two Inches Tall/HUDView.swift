@@ -11,6 +11,7 @@ import ARKit
 
 struct HUDView: View {
     let engine: GameEngine
+    @State private var showCrafting = false
 
     var body: some View {
         ZStack {
@@ -165,7 +166,11 @@ struct HUDView: View {
             HStack {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 12) {
+                    itemsBar
                     HStack(spacing: 12) {
+                        actionButton(symbol: "hammer.fill", label: "CRAFT") {
+                            showCrafting = true
+                        }
                         actionButton(symbol: "arrow.triangle.2.circlepath",
                                      label: "SWAP") {
                             engine.swapWeapon()
@@ -181,6 +186,36 @@ struct HUDView: View {
             }
             .padding(.trailing, 20)
             .padding(.bottom, 30)
+        }
+        .sheet(isPresented: $showCrafting) {
+            CraftingView(engine: engine)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// Crafted consumables, tap to use.
+    private var itemsBar: some View {
+        HStack(spacing: 8) {
+            ForEach(UsableKind.allCases, id: \.self) { kind in
+                let count = engine.stock[kind, default: 0]
+                if count > 0 {
+                    Button {
+                        engine.useItem(kind)
+                    } label: {
+                        VStack(spacing: 1) {
+                            Image(systemName: kind.symbol)
+                                .font(.subheadline)
+                            Text("\(count)")
+                                .font(.caption2.weight(.heavy))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 46, height: 46)
+                        .background(.purple.opacity(0.7), in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.4), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 

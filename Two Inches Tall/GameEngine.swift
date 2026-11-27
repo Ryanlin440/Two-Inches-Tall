@@ -102,6 +102,12 @@ final class GameEngine {
     /// 1 → 0 red-vignette intensity after taking damage (if damage FX are on).
     var damageFlash: Double = 0
 
+    // Crafting
+    var materials: [MaterialKind: Int] = [:]
+    var stock: [UsableKind: Int] = [:]
+    var hasSwatter = false
+    var hasElectricSwatter = false
+
     /// AR tabletop mode: the arena is anchored to a real desk via ARKit plane
     /// detection and the physical device becomes the player — move the phone
     /// to aim, get low to fight at bug scale.
@@ -155,6 +161,14 @@ final class GameEngine {
     @ObservationIgnored private var lastDamagedAt: Double = -100
     @ObservationIgnored private var messageExpiry: Double = 0
     @ObservationIgnored private var aimedInteractable: Interactable?
+
+    // Crafting internals
+    @ObservationIgnored private var materialDrops: [(kind: MaterialKind, entity: Entity)] = []
+    @ObservationIgnored private var timedFX: [(entity: Entity, expiry: Double)] = []
+    @ObservationIgnored private var decoyEntity: Entity?
+    @ObservationIgnored private var decoyPos: SIMD3<Float> = .zero
+    @ObservationIgnored private var decoyExpiry: Double = 0
+    @ObservationIgnored private var traps: [(entity: Entity, pos: SIMD3<Float>, expiry: Double)] = []
 
     // Pickups & carrying
     @ObservationIgnored private var carried: PickupObject?
@@ -233,7 +247,8 @@ final class GameEngine {
             weaponRig.position = [0.03, -0.06, -0.2]
             weaponRig.scale = SIMD3<Float>(repeating: 0.1)
             camAnchor.addChild(weaponRig)
-            for handheld in [refs.rapier, refs.slingshot, refs.dualSticks, refs.carryMount] {
+            for handheld in [refs.rapier, refs.slingshot, refs.dualSticks,
+                             refs.swatter, refs.electricSwatter, refs.carryMount] {
                 handheld.removeFromParent()
                 weaponRig.addChild(handheld)
             }
@@ -303,7 +318,10 @@ final class GameEngine {
         refs.rapier.isEnabled = true
         refs.slingshot.isEnabled = false
         refs.dualSticks.isEnabled = false
+        refs.swatter.isEnabled = false
+        refs.electricSwatter.isEnabled = false
         resetPickups(refs)
+        resetCrafting(refs)
         attackCooldown = 0
         attackAnim = 0
         lastDamagedAt = -100
@@ -324,11 +342,18 @@ final class GameEngine {
         guard phase == .playing, let refs else { return }
         var cycle: [WeaponType] = [.rapier, .slingshot]
         if stickCount >= 2 { cycle.append(.dualSticks) }
+        if hasElectricSwatter {
+            cycle.append(.electricSwatter)
+        } else if hasSwatter {
+            cycle.append(.swatter)
+        }
         let index = cycle.firstIndex(of: currentWeapon) ?? 0
         currentWeapon = cycle[(index + 1) % cycle.count]
         refs.rapier.isEnabled = currentWeapon == .rapier
         refs.slingshot.isEnabled = currentWeapon == .slingshot
         refs.dualSticks.isEnabled = currentWeapon == .dualSticks
+        refs.swatter.isEnabled = currentWeapon == .swatter
+        refs.electricSwatter.isEnabled = currentWeapon == .electricSwatter
         attackCooldown = min(attackCooldown, 0.2)
     }
 
@@ -391,6 +416,7 @@ final class GameEngine {
         updateProjectiles(dt: dt, refs: refs)
         updateEnemies(dt: dt, refs: refs)
         updateCorpses(dt: dt)
+        updateCraftingWorld(dt: dt, refs: refs)
         updateLampTurret(dt: dt, refs: refs)
         updateWaves(dt: dt, refs: refs)
         updateConvertAim(refs)
@@ -728,6 +754,31 @@ final class GameEngine {
                     damage(unit, WeaponType.dualSticks.damage, impulseFrom: origin)
                 }
             }
+        case .swatter, .electricSwatter:
+            // Huge sweeping arc with brutal knockback. The electric variant
+            // stuns and chains to a nearby enemy.
+            let electric = currentWeapon == .electricSwatter
+            var victims: [EnemyUnit] = []
+            for unit in enemies where !unit.dead {
+                let to = unit.center - origin
+                let dist = simd_length(to)
+                if dist < 2.2 || (dist < 5.2 && simd_dot(to / dist, direction) > 0.1) {
+                    victims.append(unit)
+                }
+            }
+            for unit in victims {
+                unit.knockback += direction * 9
+                if electric { unit.stunnedUntil = time + 1.0 }
+                damage(unit, currentWeapon.damage, impulseFrom: origin)
+                if electric,
+                   let chained = enemies.filter({ !$0.dead && $0 !== unit }).min(by: {
+                       simd_distance($0.center, unit.center) < simd_distance($1.center, unit.center)
+                   }),
+                   simd_distance(chained.center, unit.center) < 5 {
+                    chained.stunnedUntil = time + 0.8
+                    damage(chained, 30, impulseFrom: unit.center)
+                }
+            }
         case .slingshot:
             // Aim assist: if an enemy is within ~8 degrees of the crosshair,
             // snap the shot onto it.
@@ -816,14 +867,18 @@ final class GameEngine {
     }
 
     private func updateGlider(_ unit: EnemyUnit, dt: Float, refs: SceneRefs) {
-        let toBeacon = refs.beaconPos - unit.pos
+        // Decoy lure: gliders dive at the fake beacon and waste their payload.
+        let targetPos = decoyActive ? decoyPos : refs.beaconPos
+        let toBeacon = targetPos - unit.pos
         let flat = SIMD3<Float>(toBeacon.x, 0, toBeacon.z)
         let flatDist = simd_length(flat)
 
-        // Kamikaze: dive and explode on the beacon.
-        if flatDist < 1.8 && abs(unit.pos.y - refs.beaconPos.y) < 2.5 {
-            beaconHP -= 12
-            lastDamagedAt = time
+        // Kamikaze: dive and explode on the (possibly fake) beacon.
+        if flatDist < 1.8 && abs(unit.pos.y - targetPos.y) < 2.5 {
+            if !decoyActive {
+                beaconHP -= 12
+                lastDamagedAt = time
+            }
             kill(unit, awardScrap: false, impulse: [Float.random(in: -3...3), 5, Float.random(in: -3...3)])
             return
         }
@@ -874,17 +929,24 @@ final class GameEngine {
         }
 
         if !stunned {
-            // Swarmers harass the player when close; everything else beelines
-            // for the Home Beacon.
+            // Target priority: fake beacon decoy > player (swarmers only) >
+            // the real Home Beacon.
             var target = refs.beaconPos
-            if unit.kind == .swarmer, flatDistance(unit.pos, playerPos) < 8 {
+            var gnawsBeacon = true
+            if decoyActive {
+                target = decoyPos
+                gnawsBeacon = false
+            } else if unit.kind == .swarmer, flatDistance(unit.pos, playerPos) < 8 {
                 target = playerPos
+                gnawsBeacon = false
             }
 
-            let beaconDist = flatDistance(unit.pos, refs.beaconPos)
-            if beaconDist < 2.2 && target.x == refs.beaconPos.x {
+            let targetDist = flatDistance(unit.pos, target)
+            if targetDist < 2.2 && gnawsBeacon {
                 // In gnawing range: stop and chew on the beacon.
                 beaconHP -= unit.kind.beaconDPS * Double(dt)
+            } else if targetDist < 2.0 && decoyActive {
+                // Mesmerized by the fake beacon: mill around it harmlessly.
             } else {
                 let flat = SIMD3<Float>(target.x - unit.pos.x, 0, target.z - unit.pos.z)
                 let dist = simd_length(flat)
@@ -980,6 +1042,16 @@ final class GameEngine {
         unit.dead = true
         if awardScrap {
             scrap += unit.kind.scrapValue
+            // Chance to drop a crafting material where they fell.
+            if let refs, Float.random(in: 0...1) < 0.4, abs(unit.pos.x) < arenaHalfX, abs(unit.pos.z) < arenaHalfZ {
+                let drop: MaterialKind
+                switch unit.kind {
+                case .crawler: drop = [MaterialKind.metal, .rubber, .match].randomElement()!
+                case .glider: drop = [MaterialKind.droplet, .fluff].randomElement()!
+                case .swarmer: drop = [MaterialKind.fluff, .rubber].randomElement()!
+                }
+                spawnMaterial(drop, at: [unit.pos.x, max(0, unit.pos.y), unit.pos.z], refs: refs)
+            }
         }
         unit.healthBar?.removeFromParent()
         // Launch the body into a tumble instead of blinking out of existence.
@@ -1191,6 +1263,209 @@ final class GameEngine {
         if enemiesRemaining != total {
             enemiesRemaining = total
         }
+    }
+
+    // MARK: - Crafting
+
+    private func resetCrafting(_ refs: SceneRefs) {
+        materials = [:]
+        stock = [:]
+        hasSwatter = false
+        hasElectricSwatter = false
+        materialDrops.removeAll()
+        timedFX.removeAll()
+        decoyEntity = nil
+        decoyExpiry = 0
+        traps.removeAll()
+        scatterMaterials(refs)
+    }
+
+    /// Sprinkles crafting materials around the arena at level start.
+    private func scatterMaterials(_ refs: SceneRefs) {
+        let pool: [MaterialKind] = [.metal, .metal, .metal, .rubber, .rubber,
+                                    .fluff, .fluff, .droplet, .droplet, .battery, .match]
+        for kind in pool {
+            let x = Float.random(in: -(arenaHalfX - 2)...(arenaHalfX - 2))
+            let z = Float.random(in: -(arenaHalfZ - 2)...(arenaHalfZ - 2))
+            let y = max(0, groundHeight(x: x, z: z, feetY: 50, radius: 0.4, climb: 100, refs: refs))
+            spawnMaterial(kind, at: [x, y, z], refs: refs)
+        }
+    }
+
+    private func spawnMaterial(_ kind: MaterialKind, at pos: SIMD3<Float>, refs: SceneRefs) {
+        let orb = DeskScene.makeMaterialOrb(kind)
+        orb.position = pos
+        refs.dynamicRoot.addChild(orb)
+        materialDrops.append((kind, orb))
+    }
+
+    /// Walk-over collection, with spin/bob so the orbs read as loot.
+    private func updateMaterials(dt: Float, refs: SceneRefs) {
+        guard !materialDrops.isEmpty else { return }
+        let reach: Float = arMode ? 3.0 : 1.8
+        var collected: [Int] = []
+        for (index, drop) in materialDrops.enumerated() {
+            drop.entity.orientation = simd_quatf(angle: Float(time) * 2 + Float(index), axis: [0, 1, 0])
+            if simd_distance(drop.entity.position, playerPos) < reach ||
+               flatDistance(drop.entity.position, playerPos) < reach * 0.8 {
+                collected.append(index)
+            }
+        }
+        guard !collected.isEmpty else { return }
+        for index in collected.reversed() {
+            let drop = materialDrops.remove(at: index)
+            drop.entity.removeFromParent()
+            materials[drop.kind, default: 0] += 1
+        }
+    }
+
+    func canCraft(_ recipe: Recipe) -> Bool {
+        if recipe.id == .swatter && (hasSwatter || hasElectricSwatter) { return false }
+        if recipe.id == .electricSwatter && (!hasSwatter || hasElectricSwatter) { return false }
+        for (kind, needed) in recipe.costs where materials[kind, default: 0] < needed {
+            return false
+        }
+        return true
+    }
+
+    func craft(_ recipe: Recipe) {
+        guard phase == .playing, canCraft(recipe) else { return }
+        for (kind, needed) in recipe.costs {
+            materials[kind, default: 0] -= needed
+        }
+        switch recipe.id {
+        case .swatter:
+            hasSwatter = true
+            showMessage("Fly Swatter crafted — tap SWAP to equip!")
+        case .electricSwatter:
+            hasElectricSwatter = true
+            showMessage("Electric Swatter crafted — it stuns and chains!")
+        case .bugSpray:
+            stock[.bugSpray, default: 0] += recipe.uses
+            showMessage("Bug Spray ready — tap its button to blast a poison cone.")
+        case .waterSpray:
+            stock[.waterSpray, default: 0] += recipe.uses
+            showMessage("Water Spray ready — soak those paper airplanes!")
+        case .shoe:
+            stock[.shoe, default: 0] += recipe.uses
+            showMessage("THE SHOE is ready. Use it wisely.")
+        case .decoy:
+            stock[.decoy, default: 0] += recipe.uses
+            showMessage("Fake Beacon ready — place it to taunt the swarm.")
+        case .trap:
+            stock[.trap, default: 0] += recipe.uses
+            showMessage("Poison Traps ready — drop them in a chokepoint.")
+        }
+    }
+
+    func useItem(_ kind: UsableKind) {
+        guard phase == .playing, let refs, stock[kind, default: 0] > 0 else { return }
+        stock[kind, default: 0] -= 1
+        let (origin, direction) = cameraRay(refs)
+        switch kind {
+        case .bugSpray:
+            sprayCone(color: UIColor.green, refs: refs, origin: origin, direction: direction)
+            for unit in enemies where !unit.dead {
+                let to = unit.center - origin
+                let dist = simd_length(to)
+                if dist < 9, simd_dot(to / max(dist, 0.01), direction) > 0.5 {
+                    damage(unit, 40, impulseFrom: origin)
+                }
+            }
+        case .waterSpray:
+            sprayCone(color: UIColor.cyan, refs: refs, origin: origin, direction: direction)
+            for unit in enemies where !unit.dead {
+                let to = unit.center - origin
+                let dist = simd_length(to)
+                guard dist < 14, simd_dot(to / max(dist, 0.01), direction) > 0.6 else { continue }
+                if unit.kind.flies {
+                    damage(unit, 1000, impulseFrom: origin)   // soggy paper drops instantly
+                } else {
+                    unit.knockback += direction * 6
+                    damage(unit, 10, impulseFrom: origin)
+                }
+            }
+        case .shoe:
+            let stomp = DeskScene.makeShoeStomp()
+            stomp.position = playerPos + SIMD3<Float>(0, 6, 0)
+            refs.dynamicRoot.addChild(stomp)
+            timedFX.append((stomp, time + 0.5))
+            shakeTime = 0.5
+            for unit in enemies where !unit.dead {
+                if flatDistance(unit.pos, playerPos) < 8 {
+                    damage(unit, 150, impulseFrom: playerPos)
+                }
+            }
+        case .decoy:
+            let place = placementSpot(refs)
+            let decoy = DeskScene.makeDecoy()
+            decoy.position = place
+            refs.dynamicRoot.addChild(decoy)
+            decoyEntity?.removeFromParent()
+            decoyEntity = decoy
+            decoyPos = place + SIMD3<Float>(0, 1.4, 0)
+            decoyExpiry = time + 20
+        case .trap:
+            let place = placementSpot(refs)
+            let trap = DeskScene.makeTrapDisc()
+            trap.position = place
+            refs.dynamicRoot.addChild(trap)
+            traps.append((trap, place, time + 25))
+        }
+    }
+
+    private var decoyActive: Bool { decoyEntity != nil && time < decoyExpiry }
+
+    private func placementSpot(_ refs: SceneRefs) -> SIMD3<Float> {
+        let (origin, dir) = cameraRay(refs)
+        let flatLen = simd_length(SIMD2<Float>(dir.x, dir.z))
+        let flatDir = flatLen > 0.01 ? SIMD3<Float>(dir.x / flatLen, 0, dir.z / flatLen) : SIMD3<Float>(0, 0, -1)
+        var target = (arMode ? origin : playerPos) + flatDir * 4
+        target.x = max(-arenaHalfX + 1.5, min(arenaHalfX - 1.5, target.x))
+        target.z = max(-arenaHalfZ + 1.2, min(arenaHalfZ - 1.2, target.z))
+        target.y = max(0, groundHeight(x: target.x, z: target.z, feetY: 50, radius: 0.6, climb: 100, refs: refs))
+        return target
+    }
+
+    private func sprayCone(color: UIColor, refs: SceneRefs, origin: SIMD3<Float>, direction: SIMD3<Float>) {
+        let cone = DeskScene.makeSprayCone(color: color)
+        let length: Float = 8
+        cone.position = origin + direction * (length / 2)
+        cone.orientation = simd_quatf(from: [0, 1, 0], to: direction)
+        cone.scale = [6, length, 6]
+        refs.dynamicRoot.addChild(cone)
+        timedFX.append((cone, time + 0.35))
+    }
+
+    private func updateCraftingWorld(dt: Float, refs: SceneRefs) {
+        updateMaterials(dt: dt, refs: refs)
+
+        // Expire flashes, the decoy, and traps.
+        for fx in timedFX where time >= fx.expiry {
+            fx.entity.removeFromParent()
+        }
+        timedFX.removeAll { time >= $0.expiry }
+
+        if let decoy = decoyEntity {
+            if time >= decoyExpiry {
+                decoy.removeFromParent()
+                decoyEntity = nil
+            } else {
+                decoy.scale = SIMD3<Float>(repeating: 1 + 0.12 * sinf(Float(time) * 5))
+            }
+        }
+
+        for trap in traps where time < trap.expiry {
+            for unit in enemies where !unit.dead && !unit.kind.flies {
+                if flatDistance(unit.pos, trap.pos) < 4 {
+                    damage(unit, 15 * Double(dt))
+                }
+            }
+        }
+        for trap in traps where time >= trap.expiry {
+            trap.entity.removeFromParent()
+        }
+        traps.removeAll { time >= $0.expiry }
     }
 
     // MARK: - Aiming at convertibles

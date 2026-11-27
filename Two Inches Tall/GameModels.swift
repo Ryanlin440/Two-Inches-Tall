@@ -61,13 +61,17 @@ enum Config {
 enum WeaponType: CaseIterable {
     case rapier
     case slingshot
-    case dualSticks   // scavenged pen + pencil, unlocked by picking both up
+    case dualSticks       // scavenged pen + pencil, unlocked by picking both up
+    case swatter          // crafted fly swatter
+    case electricSwatter  // crafted upgrade: stuns and chains
 
     var displayName: String {
         switch self {
         case .rapier: return "Toothpick Rapier"
         case .slingshot: return "Rubber-Band Slingshot"
         case .dualSticks: return "Dual Pen & Pencil"
+        case .swatter: return "Fly Swatter"
+        case .electricSwatter: return "Electric Swatter"
         }
     }
 
@@ -76,6 +80,8 @@ enum WeaponType: CaseIterable {
         case .rapier: return "line.diagonal.arrow"
         case .slingshot: return "scope"
         case .dualSticks: return "pencil.and.outline"
+        case .swatter: return "circle.grid.3x3.fill"
+        case .electricSwatter: return "bolt.circle.fill"
         }
     }
 
@@ -84,6 +90,8 @@ enum WeaponType: CaseIterable {
         case .rapier: return 0.35
         case .slingshot: return 0.9
         case .dualSticks: return 0.18
+        case .swatter: return 0.6
+        case .electricSwatter: return 0.65
         }
     }
 
@@ -92,6 +100,8 @@ enum WeaponType: CaseIterable {
         case .rapier: return 35
         case .slingshot: return 50
         case .dualSticks: return 22
+        case .swatter: return 45
+        case .electricSwatter: return 60
         }
     }
 }
@@ -227,6 +237,110 @@ enum Waves {
             ]
         }
     }
+}
+
+// MARK: - Materials & crafting
+
+enum MaterialKind: String, CaseIterable, Hashable {
+    case metal      // staple shavings
+    case rubber     // band offcuts
+    case fluff      // dust-bunny cotton
+    case battery    // button cell
+    case droplet    // water bead
+    case match      // match head
+
+    var displayName: String {
+        switch self {
+        case .metal: return "Metal"
+        case .rubber: return "Rubber"
+        case .fluff: return "Fluff"
+        case .battery: return "Battery"
+        case .droplet: return "Droplet"
+        case .match: return "Match"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .metal: return "paperclip"
+        case .rubber: return "circle.dotted"
+        case .fluff: return "cloud.fill"
+        case .battery: return "battery.100"
+        case .droplet: return "drop.fill"
+        case .match: return "flame.fill"
+        }
+    }
+}
+
+enum UsableKind: String, CaseIterable, Hashable {
+    case bugSpray
+    case waterSpray
+    case shoe
+    case decoy
+    case trap
+
+    var displayName: String {
+        switch self {
+        case .bugSpray: return "Bug Spray"
+        case .waterSpray: return "Water Spray"
+        case .shoe: return "The Shoe"
+        case .decoy: return "Fake Beacon"
+        case .trap: return "Poison Trap"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .bugSpray: return "aqi.medium"
+        case .waterSpray: return "drop.triangle.fill"
+        case .shoe: return "shoe.fill"
+        case .decoy: return "lightbulb.max.fill"
+        case .trap: return "xmark.octagon.fill"
+        }
+    }
+}
+
+enum CraftableID: String, CaseIterable, Hashable {
+    case swatter
+    case electricSwatter
+    case bugSpray
+    case waterSpray
+    case shoe
+    case decoy
+    case trap
+}
+
+struct Recipe {
+    let id: CraftableID
+    let name: String
+    let detail: String
+    let costs: [MaterialKind: Int]
+    /// Charges granted per craft for usables (0 for weapons).
+    let uses: Int
+
+    static let all: [Recipe] = [
+        Recipe(id: .swatter, name: "Fly Swatter",
+               detail: "Wide-arc melee weapon. Huge knockback.",
+               costs: [.metal: 2, .rubber: 2], uses: 0),
+        Recipe(id: .electricSwatter, name: "Electric Swatter",
+               detail: "Upgraded swatter: stuns and chains lightning. Requires the Fly Swatter.",
+               costs: [.battery: 1, .metal: 1], uses: 0),
+        Recipe(id: .bugSpray, name: "Bug Spray",
+               detail: "Cone of poison mist. 5 sprays.",
+               costs: [.fluff: 2, .rubber: 1, .droplet: 1], uses: 5),
+        Recipe(id: .waterSpray, name: "Water Spray",
+               detail: "Soaks paper airplanes out of the sky instantly. 6 sprays.",
+               costs: [.droplet: 2, .rubber: 1], uses: 6),
+        Recipe(id: .shoe, name: "The Shoe",
+               detail: "One devastating stomp around you. Single use.",
+               costs: [.metal: 3, .rubber: 2, .fluff: 2], uses: 1),
+        Recipe(id: .decoy, name: "Fake Beacon",
+               detail: "Placeable decoy that taunts enemies for 20 seconds.",
+               costs: [.battery: 1, .fluff: 2], uses: 1),
+        Recipe(id: .trap, name: "Poison Trap",
+               detail: "Placeable zone that poisons ants for 25 seconds. 2 traps.",
+               costs: [.droplet: 1, .match: 1, .fluff: 1], uses: 2),
+    ]
 }
 
 // MARK: - Minimap

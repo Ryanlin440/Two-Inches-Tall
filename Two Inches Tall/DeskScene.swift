@@ -93,6 +93,8 @@ struct SceneRefs {
     let rapier: Entity
     let slingshot: Entity
     let dualSticks: Entity
+    let swatter: Entity
+    let electricSwatter: Entity
     /// Attachment point in front of the camera for carried objects.
     let carryMount: Entity
     let pickups: [PickupObject]
@@ -282,7 +284,7 @@ enum DeskScene {
         }
         let pickups = buildPickups(root)
 
-        let (player, pitchNode, camera, rapier, slingshot, dualSticks, carryMount) = buildPlayerRig(root)
+        let rig = buildPlayerRig(root)
 
         // Generous aim spheres — converting should feel easy, not precise.
         let interactables = [
@@ -315,9 +317,11 @@ enum DeskScene {
         ]
 
         return SceneRefs(root: root, dynamicRoot: dynamicRoot,
-                         player: player, pitch: pitchNode, camera: camera,
-                         rapier: rapier, slingshot: slingshot,
-                         dualSticks: dualSticks, carryMount: carryMount, pickups: pickups,
+                         player: rig.player, pitch: rig.pitch, camera: rig.camera,
+                         rapier: rig.rapier, slingshot: rig.slingshot,
+                         dualSticks: rig.dualSticks,
+                         swatter: rig.swatter, electricSwatter: rig.electricSwatter,
+                         carryMount: rig.carryMount, pickups: pickups,
                          beaconOrb: beaconOrb, lampHead: lampHead, lampBulb: lampBulb,
                          colliders: colliders, spawnPoints: spawnPoints,
                          interactables: interactables,
@@ -584,7 +588,19 @@ enum DeskScene {
 
     // MARK: - Player rig and handheld weapons
 
-    private static func buildPlayerRig(_ root: Entity) -> (Entity, Entity, PerspectiveCamera, Entity, Entity, Entity, Entity) {
+    struct PlayerRig {
+        let player: Entity
+        let pitch: Entity
+        let camera: PerspectiveCamera
+        let rapier: Entity
+        let slingshot: Entity
+        let dualSticks: Entity
+        let swatter: Entity
+        let electricSwatter: Entity
+        let carryMount: Entity
+    }
+
+    private static func buildPlayerRig(_ root: Entity) -> PlayerRig {
         let player = Entity()
         player.position = playerSpawn
         root.addChild(player)
@@ -605,13 +621,103 @@ enum DeskScene {
         let dualSticks = buildDualSticks()
         dualSticks.isEnabled = false
         pitchNode.addChild(dualSticks)
+        let swatter = buildSwatter(electric: false)
+        swatter.isEnabled = false
+        pitchNode.addChild(swatter)
+        let electricSwatter = buildSwatter(electric: true)
+        electricSwatter.isEnabled = false
+        pitchNode.addChild(electricSwatter)
 
         let carryMount = Entity()
         carryMount.position = [0, -0.55, -1.6]
         carryMount.scale = SIMD3<Float>(repeating: 0.35)
         pitchNode.addChild(carryMount)
 
-        return (player, pitchNode, camera, rapier, slingshot, dualSticks, carryMount)
+        return PlayerRig(player: player, pitch: pitchNode, camera: camera,
+                         rapier: rapier, slingshot: slingshot, dualSticks: dualSticks,
+                         swatter: swatter, electricSwatter: electricSwatter,
+                         carryMount: carryMount)
+    }
+
+    /// Fly swatter: wire handle and a flat mesh head. The electric variant
+    /// glows yellow at the edges.
+    private static func buildSwatter(electric: Bool) -> Entity {
+        let parent = Entity()
+        parent.position = [0.4, -0.35, -0.5]
+        let handleMat = electric ? metal(UIColor(red: 0.9, green: 0.75, blue: 0.2, alpha: 1))
+                                 : metal(UIColor(white: 0.6, alpha: 1))
+        let handle = ModelEntity(mesh: .generateCylinder(height: 1.1, radius: 0.05), materials: [handleMat])
+        handle.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        handle.position = [0, 0, -0.55]
+        parent.addChild(handle)
+        let headMat = electric ? matte(UIColor(red: 0.95, green: 0.85, blue: 0.3, alpha: 1), roughness: 0.4)
+                               : matte(UIColor(red: 0.85, green: 0.3, blue: 0.3, alpha: 1), roughness: 0.6)
+        let head = box([0.9, 0.08, 1.1], headMat, at: [0, 0, -1.7])
+        parent.addChild(head)
+        if electric {
+            let rim = box([1.0, 0.04, 1.2], glow(UIColor.yellow), at: [0, -0.03, -1.7])
+            parent.addChild(rim)
+        }
+        return parent
+    }
+
+    // MARK: - Crafting world objects
+
+    static func materialColor(_ kind: MaterialKind) -> UIColor {
+        switch kind {
+        case .metal: return UIColor(white: 0.8, alpha: 1)
+        case .rubber: return UIColor(red: 0.8, green: 0.55, blue: 0.25, alpha: 1)
+        case .fluff: return UIColor(white: 0.97, alpha: 1)
+        case .battery: return UIColor(red: 0.4, green: 0.9, blue: 0.4, alpha: 1)
+        case .droplet: return UIColor(red: 0.3, green: 0.7, blue: 1.0, alpha: 1)
+        case .match: return UIColor(red: 1.0, green: 0.45, blue: 0.2, alpha: 1)
+        }
+    }
+
+    /// Small glowing collectible orb.
+    static func makeMaterialOrb(_ kind: MaterialKind) -> Entity {
+        let parent = Entity()
+        let orb = sphere(radius: 0.35, glow(materialColor(kind)), at: [0, 0.6, 0])
+        parent.addChild(orb)
+        let halo = sphere(radius: 0.18, glow(UIColor.white), at: [0, 0.6, 0])
+        parent.addChild(halo)
+        return parent
+    }
+
+    /// Fake beacon decoy: a cheap knock-off of the real thing in orange.
+    static func makeDecoy() -> Entity {
+        let parent = Entity()
+        let base = cylinder(height: 0.3, radius: 0.9, metal(UIColor(white: 0.5, alpha: 1)), at: [0, 0.15, 0])
+        parent.addChild(base)
+        let orb = sphere(radius: 0.65, glow(UIColor.orange), at: [0, 1.4, 0])
+        parent.addChild(orb)
+        return parent
+    }
+
+    /// Poison trap: a sickly green puddle disc.
+    static func makeTrapDisc() -> Entity {
+        let parent = Entity()
+        var mat = UnlitMaterial(color: UIColor(red: 0.4, green: 0.9, blue: 0.2, alpha: 1))
+        mat.blending = .transparent(opacity: .init(floatLiteral: 0.35))
+        let disc = ModelEntity(mesh: .generateCylinder(height: 0.08, radius: 4), materials: [mat])
+        disc.position = [0, 0.06, 0]
+        parent.addChild(disc)
+        let core = sphere(radius: 0.3, glow(UIColor.green), at: [0, 0.3, 0])
+        parent.addChild(core)
+        return parent
+    }
+
+    /// Short-lived spray cone flash for bug/water spray.
+    static func makeSprayCone(color: UIColor) -> ModelEntity {
+        var mat = UnlitMaterial(color: color)
+        mat.blending = .transparent(opacity: .init(floatLiteral: 0.4))
+        return ModelEntity(mesh: .generateCone(height: 1, radius: 0.45), materials: [mat])
+    }
+
+    /// Giant shoe sole slamming down for The Shoe.
+    static func makeShoeStomp() -> ModelEntity {
+        ModelEntity(mesh: .generateBox(width: 7, height: 2.5, depth: 14, cornerRadius: 1.2),
+                    materials: [matte(UIColor(red: 0.35, green: 0.22, blue: 0.12, alpha: 1), roughness: 0.7)])
     }
 
     /// Dual-wielded pen (left) and pencil (right), held like daggers.
