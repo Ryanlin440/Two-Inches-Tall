@@ -63,7 +63,7 @@ struct HUDView: View {
         VStack {
             HStack(spacing: 10) {
                 chip {
-                    Label("Wave \(max(engine.waveNumber, 1))/\(Waves.table(for: engine.level).count)",
+                    Label("Wave \(max(engine.waveNumber, 1))/\(engine.totalWaves)",
                           systemImage: "flag.fill")
                 }
                 chip {
@@ -426,6 +426,8 @@ struct MinimapView: View {
 struct MenuOverlay: View {
     let engine: GameEngine
     @State private var showSettings = false
+    @State private var showScanner = false
+    @State private var savedRooms: [ScannedRoom] = []
 
     var body: some View {
         ZStack {
@@ -473,12 +475,20 @@ struct MenuOverlay: View {
                 .padding(18)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
-                // Level select.
-                HStack(spacing: 10) {
-                    ForEach(LevelID.allCases, id: \.self) { level in
-                        levelCard(level)
+                // Level select: built-in arenas plus scanned rooms.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(LevelID.allCases, id: \.self) { level in
+                            levelCard(level)
+                        }
+                        ForEach(savedRooms) { room in
+                            roomCard(room)
+                        }
+                        scanCard
                     }
+                    .padding(.horizontal, 4)
                 }
+                .frame(maxWidth: 640)
 
                 Button {
                     engine.launch(ar: false)
@@ -519,18 +529,94 @@ struct MenuOverlay: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
+        .fullScreenCover(isPresented: $showScanner) {
+            RoomScannerView { room in
+                RoomStore.save(room)
+                savedRooms = RoomStore.list()
+                engine.selectedRoom = room
+            }
+        }
+        .onAppear {
+            savedRooms = RoomStore.list()
+        }
     }
 
     private var arSupported: Bool {
         ARWorldTrackingConfiguration.isSupported
     }
 
+    private func roomCard(_ room: ScannedRoom) -> some View {
+        let selected = engine.selectedRoom?.name == room.name
+        let waveCount = Waves.scanned.count
+        let best = engine.bestWave(forRoom: room)
+        return Button {
+            engine.selectedRoom = room
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "camera.metering.matrix")
+                    .font(.title3)
+                Text(room.name)
+                    .font(.caption.weight(.heavy))
+                    .lineLimit(1)
+                Text("\(room.surfaces.count) surfaces · \(waveCount) waves")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.65))
+                Text(best >= waveCount ? "CLEARED ✓" : (best > 0 ? "Best: wave \(best)" : "Scanned room"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(best >= waveCount ? .green : .orange)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 128, height: 96)
+            .background(selected ? Color.purple.opacity(0.35) : Color.white.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(selected ? .purple : .white.opacity(0.2), lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                RoomStore.delete(room)
+                if engine.selectedRoom?.name == room.name { engine.selectedRoom = nil }
+                savedRooms = RoomStore.list()
+            } label: {
+                Label("Delete Room", systemImage: "trash")
+            }
+        }
+    }
+
+    private var scanCard: some View {
+        Button {
+            showScanner = true
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: "camera.viewfinder")
+                    .font(.title2)
+                Text("SCAN NEW\nROOM")
+                    .font(.caption.weight(.heavy))
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(arSupported ? .cyan : .gray)
+            .frame(width: 110, height: 96)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(.cyan.opacity(arSupported ? 0.6 : 0.15),
+                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!arSupported)
+    }
+
     private func levelCard(_ level: LevelID) -> some View {
-        let selected = engine.level == level
+        let selected = engine.level == level && engine.selectedRoom == nil
         let waveCount = Waves.table(for: level).count
         let best = engine.bestWave(for: level)
         return Button {
             engine.level = level
+            engine.selectedRoom = nil
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: level.symbol)

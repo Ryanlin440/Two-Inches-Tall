@@ -212,6 +212,14 @@ enum LevelID: String, CaseIterable {
 }
 
 enum Waves {
+    /// Wave table used for player-scanned rooms.
+    static let scanned: [WaveSpec] = [
+        WaveSpec(crawlers: 6, gliders: 0, swarmers: 0),
+        WaveSpec(crawlers: 8, gliders: 3, swarmers: 2),
+        WaveSpec(crawlers: 10, gliders: 5, swarmers: 6),
+        WaveSpec(crawlers: 12, gliders: 7, swarmers: 10),
+    ]
+
     static func table(for level: LevelID) -> [WaveSpec] {
         switch level {
         case .desk:

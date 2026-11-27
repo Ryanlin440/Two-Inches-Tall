@@ -128,9 +128,70 @@ enum DeskScene {
         /// (position, size, yaw) per book.
         var books: [(SIMD3<Float>, SIMD3<Float>, Float)]
         var pickupSpots: [(PickupObject.Kind, SIMD3<Float>)]
+        /// Generic scanned-furniture blocks: (center-bottom position, size).
+        var extraBlocks: [(SIMD3<Float>, SIMD3<Float>)] = []
 
         var cableA: SIMD3<Float> { cablePoints.first ?? .zero }
         var cableB: SIMD3<Float> { cablePoints.last ?? .zero }
+
+        /// Converts a saved room scan into a playable arena: the largest
+        /// horizontal surface becomes the battlefield, other surfaces become
+        /// terrain blocks, and the convertible props are placed at sensible
+        /// relative spots.
+        static func make(scanned room: ScannedRoom) -> Layout {
+            let scale: Float = 34   // real meters → arena units at 2-inch-player scale
+            let horizontals = room.surfaces.filter { !$0.vertical }
+            let floor = horizontals.max { $0.width * $0.length < $1.width * $1.length }
+            let halfX = min(max((floor?.width ?? 1.2) * scale / 2, 12), 45)
+            let halfZ = min(max((floor?.length ?? 0.7) * scale / 2, 9), 30)
+            let floorPos = floor.map { SIMD3<Float>($0.x, $0.y, $0.z) } ?? .zero
+
+            var blocks: [(SIMD3<Float>, SIMD3<Float>)] = []
+            for surface in room.surfaces where surface.id != floor?.id {
+                let rel = (SIMD3<Float>(surface.x, surface.y, surface.z) - floorPos) * scale
+                let px = min(max(rel.x, -halfX + 2), halfX - 2)
+                let pz = min(max(rel.z, -halfZ + 2), halfZ - 2)
+                if surface.vertical {
+                    let height = min(max(surface.length * scale, 4), 22)
+                    let width = min(max(surface.width * scale, 3), halfX * 1.2)
+                    blocks.append(([px, 0, pz], [width, height, 1.2]))
+                } else {
+                    // Raised surface (shelf, book, box) → climbable plateau.
+                    let height = min(max(rel.y, 1.0), 12)
+                    let width = min(max(surface.width * scale, 2.5), 18)
+                    let length = min(max(surface.length * scale, 2.5), 14)
+                    blocks.append(([px, 0, pz], [width, height, length]))
+                }
+            }
+
+            let lampBase = SIMD3<Float>(halfX * 0.7, 0, -halfZ * 0.6)
+            return Layout(
+                halfX: halfX, halfZ: halfZ,
+                playerSpawn: [0, 0, halfZ - 3],
+                beaconPos: [0, 0, 0],
+                mugPos: [halfX * 0.35, 0, halfZ * 0.35],
+                lampBasePos: lampBase,
+                lampHeadPos: lampBase + SIMD3<Float>(-2.5, 10, 1.5),
+                cablePoints: [
+                    [-halfX * 0.45, 0, -halfZ + 2],
+                    [-halfX * 0.2, 0, -halfZ + 1.6],
+                    [halfX * 0.05, 0, -halfZ + 2.2],
+                    [halfX * 0.3, 0, -halfZ + 1.8],
+                ],
+                hasKeyboard: false,
+                keyboardCenter: .zero,
+                books: [
+                    ([-halfX * 0.45, 0.55, halfZ * 0.3], [7.0, 1.1, 4.8], 0.1),
+                    ([-halfX * 0.45 + 0.6, 1.65, halfZ * 0.3 + 0.4], [6.4, 1.1, 4.4], -0.08),
+                ],
+                pickupSpots: [
+                    (.pencil, [halfX * 0.55, 0, halfZ * 0.6]),
+                    (.pen, [-halfX * 0.6, 0, -halfZ * 0.3]),
+                    (.eraser, [halfX * 0.15, 0, halfZ * 0.7]),
+                    (.die, [-halfX * 0.2, 0, -halfZ * 0.6]),
+                ],
+                extraBlocks: blocks)
+        }
 
         static func make(for level: LevelID) -> Layout {
             switch level {
@@ -256,8 +317,9 @@ enum DeskScene {
     /// Builds the arena for a level. With `includeEnvironment: false` (AR
     /// tabletop mode) the virtual room, desk slab, and sun lighting are
     /// omitted — the real desk seen through the camera takes their place.
-    static func build(level: LevelID = .desk, includeEnvironment: Bool = true) -> SceneRefs {
-        layout = Layout.make(for: level)
+    static func build(level: LevelID = .desk, scanned: ScannedRoom? = nil,
+                      includeEnvironment: Bool = true) -> SceneRefs {
+        layout = scanned.map { Layout.make(scanned: $0) } ?? Layout.make(for: level)
 
         let root = Entity()
         let dynamicRoot = Entity()
@@ -278,6 +340,7 @@ enum DeskScene {
         buildBooks(root, colliders: &colliders)
         let (lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
         buildCable(root)
+        buildExtraBlocks(root, colliders: &colliders)
         let beaconOrb = buildBeacon(root, colliders: &colliders)
         if includeEnvironment {
             buildLighting(root)
@@ -455,6 +518,16 @@ enum DeskScene {
         head.addChild(bulb)
         root.addChild(head)
         return (head, bulb)
+    }
+
+    /// Scanned-furniture stand-ins: plain slabs that read as "your stuff".
+    private static func buildExtraBlocks(_ root: Entity, colliders: inout [BoxCollider]) {
+        let mat = matte(UIColor(red: 0.45, green: 0.45, blue: 0.5, alpha: 1), roughness: 0.8)
+        for (pos, size) in layout.extraBlocks {
+            let center = pos + SIMD3<Float>(0, size.y / 2, 0)
+            root.addChild(box(size, mat, at: center))
+            colliders.append(BoxCollider(center: center, size: size))
+        }
     }
 
     private static func buildCable(_ root: Entity) {

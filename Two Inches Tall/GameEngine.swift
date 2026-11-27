@@ -118,13 +118,20 @@ final class GameEngine {
     var sceneToken = 0
     /// Level chosen on the menu; the scene rebuilds when it changes.
     var level: LevelID = .desk
+    /// When set, a player-scanned room is played instead of a built-in level.
+    var selectedRoom: ScannedRoom?
 
     // Arena dimensions for the current level (movement bounds and minimap).
     @ObservationIgnored var arenaHalfX: Float = 22
     @ObservationIgnored var arenaHalfZ: Float = 12
     @ObservationIgnored private var builtLevel: LevelID?
+    @ObservationIgnored private var builtRoomName: String?
 
-    private var waveTable: [WaveSpec] { Waves.table(for: level) }
+    private var waveTable: [WaveSpec] {
+        selectedRoom == nil ? Waves.table(for: level) : Waves.scanned
+    }
+
+    var totalWaves: Int { waveTable.count }
 
     // MARK: - Input (written by gesture handlers, read by the loop)
 
@@ -203,9 +210,10 @@ final class GameEngine {
     // MARK: - Scene setup
 
     func build(content: inout RealityViewCameraContent) {
-        let refs = DeskScene.build(level: level, includeEnvironment: !arMode)
+        let refs = DeskScene.build(level: level, scanned: selectedRoom, includeEnvironment: !arMode)
         self.refs = refs
         builtLevel = level
+        builtRoomName = selectedRoom?.name
         arenaHalfX = DeskScene.layout.halfX
         arenaHalfZ = DeskScene.layout.halfZ
 
@@ -272,9 +280,10 @@ final class GameEngine {
         }
     }
 
-    /// Entry point from the menu: rebuilds the scene if the mode or level changed.
+    /// Entry point from the menu: rebuilds the scene if the mode, level, or
+    /// scanned room changed.
     func launch(ar: Bool) {
-        if ar != arMode || level != builtLevel || refs == nil {
+        if ar != arMode || level != builtLevel || selectedRoom?.name != builtRoomName || refs == nil {
             arMode = ar
             pendingAutoStart = true
             sceneToken += 1
@@ -283,13 +292,21 @@ final class GameEngine {
         }
     }
 
+    private var bestWaveKey: String {
+        selectedRoom?.bestWaveKey ?? level.bestWaveKey
+    }
+
     func bestWave(for level: LevelID) -> Int {
         UserDefaults.standard.integer(forKey: level.bestWaveKey)
     }
 
+    func bestWave(forRoom room: ScannedRoom) -> Int {
+        UserDefaults.standard.integer(forKey: room.bestWaveKey)
+    }
+
     private func recordBestWave(_ cleared: Int) {
-        if cleared > bestWave(for: level) {
-            UserDefaults.standard.set(cleared, forKey: level.bestWaveKey)
+        if cleared > UserDefaults.standard.integer(forKey: bestWaveKey) {
+            UserDefaults.standard.set(cleared, forKey: bestWaveKey)
         }
     }
 
