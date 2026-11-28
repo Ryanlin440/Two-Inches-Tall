@@ -12,12 +12,14 @@ import ARKit
 struct HUDView: View {
     let engine: GameEngine
     @State private var showCrafting = false
+    @State private var showSettings = false
 
     var body: some View {
         ZStack {
             damageVignette
             crosshair
             topBar
+            settingsButton
             minimapOverlay
             centerMessages
             bottomLeftVitals
@@ -25,6 +27,31 @@ struct HUDView: View {
             convertPrompt
         }
         .allowsHitTesting(true)
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
+    }
+
+    /// In-game settings gear, top-right corner.
+    private var settingsButton: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(9)
+                        .background(.black.opacity(0.4), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.trailing, 16)
+            .padding(.top, 6)
+            Spacer()
+        }
     }
 
     private var damageVignette: some View {
@@ -76,7 +103,8 @@ struct HUDView: View {
                         .foregroundStyle(.yellow)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
+            .padding(.trailing, 60)   // room for the settings gear
             .padding(.top, 8)
             Spacer()
         }
@@ -137,20 +165,6 @@ struct HUDView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background(.black.opacity(0.45), in: Capsule())
-                    } else {
-                        // Sprint: hold to run.
-                        Text("SPRINT")
-                            .font(.caption.weight(.heavy))
-                            .foregroundStyle(engine.sprinting ? .black : .white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(engine.sprinting ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.45)),
-                                        in: Capsule())
-                            .gesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { _ in engine.sprinting = true }
-                                    .onEnded { _ in engine.sprinting = false }
-                            )
                     }
                 }
                 Spacer()
@@ -165,9 +179,9 @@ struct HUDView: View {
             Spacer()
             HStack {
                 Spacer()
-                VStack(alignment: .trailing, spacing: 12) {
+                VStack(alignment: .trailing, spacing: 18) {
                     itemsBar
-                    HStack(spacing: 12) {
+                    HStack(spacing: 16) {
                         actionButton(symbol: "hammer.fill", label: "CRAFT") {
                             showCrafting = true
                         }
@@ -184,8 +198,8 @@ struct HUDView: View {
                     attackButton
                 }
             }
-            .padding(.trailing, 20)
-            .padding(.bottom, 30)
+            .padding(.trailing, 24)
+            .padding(.bottom, 34)
         }
         .sheet(isPresented: $showCrafting) {
             CraftingView(engine: engine)
@@ -195,7 +209,7 @@ struct HUDView: View {
 
     /// Crafted consumables, tap to use.
     private var itemsBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             ForEach(UsableKind.allCases, id: \.self) { kind in
                 let count = engine.stock[kind, default: 0]
                 if count > 0 {
@@ -209,7 +223,7 @@ struct HUDView: View {
                                 .font(.caption2.weight(.heavy))
                         }
                         .foregroundStyle(.white)
-                        .frame(width: 46, height: 46)
+                        .frame(width: 50, height: 50)
                         .background(.purple.opacity(0.7), in: Circle())
                         .overlay(Circle().stroke(.white.opacity(0.4), lineWidth: 1))
                     }
@@ -245,9 +259,10 @@ struct HUDView: View {
         .buttonStyle(.plain)
     }
 
+    /// Contextual prompt pinned just below the crosshair, so it reads as a
+    /// tag on the item you're aiming at rather than a detached popup.
     private var convertPrompt: some View {
-        VStack {
-            Spacer()
+        Group {
             if engine.arMode && !engine.arSurfaceFound {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -267,46 +282,46 @@ struct HUDView: View {
                     engine.interactPickup()
                 } label: {
                     Label(pickupLabel, systemImage: "hand.raised.fill")
-                        .font(.headline.weight(.bold))
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 12)
-                        .background(Color.blue.opacity(0.85), in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.cyan, lineWidth: 2))
+                        .font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color.blue.opacity(0.85), in: Capsule())
+                        .overlay(Capsule().stroke(.cyan, lineWidth: 1.5))
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+                .offset(y: 72)
             } else if let prompt = engine.convertPrompt {
                 Button {
                     engine.convertCurrent()
                 } label: {
-                    VStack(spacing: 4) {
-                        HStack(spacing: 8) {
+                    VStack(spacing: 3) {
+                        HStack(spacing: 7) {
                             Image(systemName: "bolt.fill")
                             Text(prompt.title)
-                                .font(.headline.weight(.bold))
+                                .font(.subheadline.weight(.bold))
                             Label("\(prompt.cost)", systemImage: "gearshape.2.fill")
-                                .font(.headline.weight(.bold))
+                                .font(.subheadline.weight(.bold))
                                 .foregroundStyle(prompt.affordable ? .yellow : .red)
                         }
-                        Text(prompt.affordable ? "TAP TO BUILD" : "NEED MORE SCRAP — DEFEAT ENEMIES")
-                            .font(.caption.weight(.heavy))
+                        Text(prompt.affordable ? "TAP TO BUILD" : "NEED MORE SCRAP")
+                            .font(.caption2.weight(.heavy))
                             .foregroundStyle(.white.opacity(0.85))
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
                     .background(prompt.affordable ? Color.orange.opacity(0.9) : Color.black.opacity(0.65),
-                                in: RoundedRectangle(cornerRadius: 16))
+                                in: RoundedRectangle(cornerRadius: 14))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(prompt.affordable ? .yellow : .gray, lineWidth: 2)
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(prompt.affordable ? .yellow : .gray, lineWidth: 1.5)
                     )
                     .foregroundStyle(.white)
-                    .scaleEffect(prompt.affordable ? 1.0 : 0.95)
                 }
                 .buttonStyle(.plain)
                 .disabled(!prompt.affordable)
+                .offset(y: 72)
             }
-            Spacer().frame(height: 140)
         }
     }
 
@@ -339,7 +354,7 @@ struct HUDView: View {
                     .font(.caption2.weight(.heavy))
             }
             .foregroundStyle(.white)
-            .frame(width: 58, height: 58)
+            .frame(width: 64, height: 64)
             .background(.black.opacity(0.5), in: Circle())
         }
         .buttonStyle(.plain)
@@ -355,8 +370,11 @@ struct MinimapView: View {
     @State private var expanded = false
 
     var body: some View {
-        TimelineView(.animation) { _ in
+        TimelineView(.animation) { timeline in
             Canvas { ctx, size in
+                // Capture the tick: without a dependency on the timeline date
+                // SwiftUI considers the Canvas unchanged and never redraws it.
+                _ = timeline.date
                 let snap = engine.mapSnapshot
                 let sx = size.width / CGFloat(engine.arenaHalfX * 2)
                 let sy = size.height / CGFloat(engine.arenaHalfZ * 2)
@@ -465,8 +483,8 @@ struct MenuOverlay: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
-                    instructionRow("figure.run", "Hold SPRINT, tap JUMP — climb the book stairs")
-                    instructionRow("arrow.triangle.2.circlepath", "SWAP weapons · scavenge pens & pencils to dual-wield")
+                    instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
+                    instructionRow("arrow.triangle.2.circlepath", "SWAP weapons · walk over pens & pencils to dual-wield")
                     instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
                     instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                 }

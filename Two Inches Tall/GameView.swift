@@ -54,9 +54,11 @@ struct GameScreen: View {
 private struct TouchControlsView: View {
     let engine: GameEngine
 
-    /// Settings: fixed joystick stays anchored bottom-left; free-floating
-    /// appears wherever the thumb lands.
+    /// Settings: fixed joystick stays anchored where the player placed it;
+    /// free-floating appears wherever the thumb lands.
     @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
+    @AppStorage(GameSettings.joystickPosXKey) private var joystickPosX = 0.18
+    @AppStorage(GameSettings.joystickPosYKey) private var joystickPosY = 0.62
 
     @State private var stickOrigin: CGPoint?
     @State private var stickOffset: CGSize = .zero
@@ -65,7 +67,7 @@ private struct TouchControlsView: View {
     private let stickRadius: CGFloat = 55
 
     private func fixedBase(in size: CGSize) -> CGPoint {
-        CGPoint(x: 150, y: size.height - 150)
+        CGPoint(x: size.width * joystickPosX, y: size.height * joystickPosY)
     }
 
     var body: some View {

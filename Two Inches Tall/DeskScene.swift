@@ -747,12 +747,62 @@ enum DeskScene {
         }
     }
 
-    /// Small glowing collectible orb.
+    /// Collectible crafting token shaped like the real item it represents,
+    /// wrapped in a soft tinted halo so it still reads as loot.
     static func makeMaterialOrb(_ kind: MaterialKind) -> Entity {
         let parent = Entity()
-        let orb = sphere(radius: 0.35, glow(materialColor(kind)), at: [0, 0.6, 0])
-        parent.addChild(orb)
-        let halo = sphere(radius: 0.18, glow(UIColor.white), at: [0, 0.6, 0])
+        switch kind {
+        case .metal:
+            // Staple shavings: a few crossed metal slivers.
+            let silver = metal(UIColor(white: 0.8, alpha: 1))
+            parent.addChild(box([0.65, 0.07, 0.11], silver, at: [-0.1, 0.3, 0.05], yaw: 0.4))
+            parent.addChild(box([0.6, 0.07, 0.11], silver, at: [0.1, 0.4, -0.04], yaw: -0.7))
+            parent.addChild(box([0.5, 0.07, 0.11], silver, at: [0, 0.5, 0.06], yaw: 1.2))
+        case .rubber:
+            // Rubber band offcut: a broken loop of short arcs.
+            let band = matte(UIColor(red: 0.8, green: 0.55, blue: 0.25, alpha: 1), roughness: 0.9)
+            for i in 0..<5 {
+                let angle = Float(i) * 0.95
+                parent.addChild(box([0.34, 0.1, 0.1], band,
+                                    at: [cosf(angle) * 0.3, 0.3, sinf(angle) * 0.3], yaw: -angle))
+            }
+        case .fluff:
+            // Dust-bunny cotton: a puffy cluster of white spheres.
+            let cotton = matte(UIColor(white: 0.97, alpha: 1), roughness: 1.0)
+            parent.addChild(sphere(radius: 0.28, cotton, at: [0, 0.32, 0]))
+            parent.addChild(sphere(radius: 0.19, cotton, at: [0.22, 0.44, 0.08]))
+            parent.addChild(sphere(radius: 0.17, cotton, at: [-0.2, 0.42, -0.1]))
+            parent.addChild(sphere(radius: 0.14, cotton, at: [0.02, 0.56, -0.16]))
+        case .battery:
+            // Button cell: a flat silver coin with a + mark on top.
+            parent.addChild(cylinder(height: 0.24, radius: 0.34, metal(UIColor(white: 0.78, alpha: 1)),
+                                     at: [0, 0.32, 0]))
+            let plus = matte(UIColor(red: 0.2, green: 0.7, blue: 0.3, alpha: 1), roughness: 0.4)
+            parent.addChild(box([0.32, 0.05, 0.09], plus, at: [0, 0.46, 0]))
+            parent.addChild(box([0.09, 0.05, 0.32], plus, at: [0, 0.46, 0]))
+        case .droplet:
+            // Water bead: a shiny blue drop tapering to a point.
+            let water = SimpleMaterial(color: UIColor(red: 0.3, green: 0.7, blue: 1.0, alpha: 1),
+                                       roughness: 0.1, isMetallic: false)
+            parent.addChild(sphere(radius: 0.3, water, at: [0, 0.34, 0]))
+            let tip = ModelEntity(mesh: .generateCone(height: 0.35, radius: 0.18), materials: [water])
+            tip.position = [0, 0.72, 0]
+            parent.addChild(tip)
+        case .match:
+            // Match: wooden stick with a red head, leaning upright.
+            let stick = ModelEntity(mesh: .generateCylinder(height: 0.85, radius: 0.07),
+                                    materials: [matte(UIColor(red: 0.85, green: 0.72, blue: 0.5, alpha: 1))])
+            stick.position = [0, 0.45, 0]
+            stick.orientation = simd_quatf(angle: 0.25, axis: [0, 0, 1])
+            parent.addChild(stick)
+            parent.addChild(sphere(radius: 0.14, glow(UIColor(red: 0.9, green: 0.25, blue: 0.2, alpha: 1)),
+                                   at: [-0.1, 0.88, 0]))
+        }
+        // Tinted halo so tokens pop against the desk from across the arena.
+        var haloMat = UnlitMaterial(color: materialColor(kind))
+        haloMat.blending = .transparent(opacity: .init(floatLiteral: 0.3))
+        let halo = ModelEntity(mesh: .generateSphere(radius: 0.55), materials: [haloMat])
+        halo.position = [0, 0.45, 0]
         parent.addChild(halo)
         return parent
     }
@@ -906,13 +956,17 @@ enum DeskScene {
             e.addChild(antenna)
         }
 
-        // Mandibles and glowing eyes.
+        // Mandibles (on named pivots so the engine can animate chewing)
+        // and glowing eyes.
         for side: Float in [-1, 1] {
+            let pivot = Entity()
+            pivot.name = side < 0 ? "mandibleL" : "mandibleR"
+            pivot.position = [side * 0.16 * s, 0.45 * s, -1.15 * s]
             let mandible = ModelEntity(mesh: .generateCone(height: 0.28 * s, radius: 0.07 * s),
                                        materials: [dark])
-            mandible.position = [side * 0.16 * s, 0.45 * s, -1.15 * s]
             mandible.orientation = simd_quatf(angle: .pi * 0.6, axis: [1, 0, 0])
-            e.addChild(mandible)
+            pivot.addChild(mandible)
+            e.addChild(pivot)
             e.addChild(sphere(radius: 0.09 * s, glow(eyeColor), at: [side * 0.2 * s, 0.72 * s, -1.08 * s]))
         }
         return e
@@ -996,10 +1050,42 @@ enum DeskScene {
         return beam
     }
 
-    /// Translucent steam/spill disc around the converted mug.
+    /// Portable heat turret scavenged from the desk lamp: mini base, pole,
+    /// and a glowing head the beam fires from (head sits at y ≈ 2.8).
+    static func makeTurretDevice() -> Entity {
+        let parent = Entity()
+        let bodyMat = metal(UIColor(red: 0.25, green: 0.3, blue: 0.35, alpha: 1))
+        parent.addChild(cylinder(height: 0.4, radius: 1.1, bodyMat, at: [0, 0.2, 0]))
+        parent.addChild(cylinder(height: 2.4, radius: 0.16, bodyMat, at: [0, 1.6, 0]))
+        let shade = ModelEntity(mesh: .generateCone(height: 1.2, radius: 0.9), materials: [bodyMat])
+        shade.position = [0, 3.2, 0]
+        parent.addChild(shade)
+        parent.addChild(sphere(radius: 0.4, glow(UIColor.orange), at: [0, 2.8, 0]))
+        return parent
+    }
+
+    /// Expanding shock ring flashed on the ground where a swatter swing lands,
+    /// showing its area of effect. The engine scales it up and expires it.
+    static func makeSwatShock(electric: Bool) -> Entity {
+        let parent = Entity()
+        let color = electric ? UIColor.yellow : UIColor(red: 0.95, green: 0.4, blue: 0.3, alpha: 1)
+        var discMat = UnlitMaterial(color: color)
+        discMat.blending = .transparent(opacity: .init(floatLiteral: 0.28))
+        let disc = ModelEntity(mesh: .generateCylinder(height: 0.07, radius: 4.6), materials: [discMat])
+        disc.position = [0, 0.04, 0]
+        parent.addChild(disc)
+        var flashMat = UnlitMaterial(color: UIColor.white)
+        flashMat.blending = .transparent(opacity: .init(floatLiteral: 0.5))
+        let flash = ModelEntity(mesh: .generateSphere(radius: 0.6), materials: [flashMat])
+        flash.position = [0, 0.4, 0]
+        parent.addChild(flash)
+        return parent
+    }
+
+    /// Translucent steam/spill disc for the converted mug. Built at the
+    /// origin; the engine positions (and repositions) it.
     static func makeSteamZone() -> Entity {
         let parent = Entity()
-        parent.position = mugPos
         var mat = UnlitMaterial(color: UIColor.cyan)
         mat.blending = .transparent(opacity: .init(floatLiteral: 0.22))
         let disc = ModelEntity(mesh: .generateCylinder(height: 0.1, radius: Config.mugRadius), materials: [mat])
@@ -1013,11 +1099,11 @@ enum DeskScene {
         return parent
     }
 
-    /// Glowing electrified wire stretched between the cable's two anchors.
-    static func makeTripwire() -> Entity {
+    /// Glowing electrified wire stretched between two ground anchor points.
+    static func makeTripwire(from a0: SIMD3<Float>, to b0: SIMD3<Float>) -> Entity {
         let parent = Entity()
-        let a = cableA + SIMD3<Float>(0, 0.45, 0)
-        let b = cableB + SIMD3<Float>(0, 0.45, 0)
+        let a = a0 + SIMD3<Float>(0, 0.45, 0)
+        let b = b0 + SIMD3<Float>(0, 0.45, 0)
         let d = b - a
         let len = simd_length(d)
         let wire = ModelEntity(mesh: .generateCylinder(height: len, radius: 0.1),
@@ -1028,7 +1114,7 @@ enum DeskScene {
         for p in [a, b] {
             let post = ModelEntity(mesh: .generateCylinder(height: 0.9, radius: 0.12),
                                    materials: [glow(UIColor.systemYellow)])
-            post.position = SIMD3<Float>(p.x, 0.45, p.z)
+            post.position = p
             parent.addChild(post)
         }
         return parent

@@ -281,16 +281,14 @@ enum MaterialKind: String, CaseIterable, Hashable {
 }
 
 enum UsableKind: String, CaseIterable, Hashable {
-    case bugSpray
-    case waterSpray
+    case spray
     case shoe
     case decoy
     case trap
 
     var displayName: String {
         switch self {
-        case .bugSpray: return "Bug Spray"
-        case .waterSpray: return "Water Spray"
+        case .spray: return "All-Purpose Spray"
         case .shoe: return "The Shoe"
         case .decoy: return "Fake Beacon"
         case .trap: return "Poison Trap"
@@ -299,8 +297,7 @@ enum UsableKind: String, CaseIterable, Hashable {
 
     var symbol: String {
         switch self {
-        case .bugSpray: return "aqi.medium"
-        case .waterSpray: return "drop.triangle.fill"
+        case .spray: return "aqi.medium"
         case .shoe: return "shoe.fill"
         case .decoy: return "lightbulb.max.fill"
         case .trap: return "xmark.octagon.fill"
@@ -311,8 +308,7 @@ enum UsableKind: String, CaseIterable, Hashable {
 enum CraftableID: String, CaseIterable, Hashable {
     case swatter
     case electricSwatter
-    case bugSpray
-    case waterSpray
+    case spray
     case shoe
     case decoy
     case trap
@@ -333,12 +329,9 @@ struct Recipe {
         Recipe(id: .electricSwatter, name: "Electric Swatter",
                detail: "Upgraded swatter: stuns and chains lightning. Requires the Fly Swatter.",
                costs: [.battery: 1, .metal: 1], uses: 0),
-        Recipe(id: .bugSpray, name: "Bug Spray",
-               detail: "Cone of poison mist. 5 sprays.",
-               costs: [.fluff: 2, .rubber: 1, .droplet: 1], uses: 5),
-        Recipe(id: .waterSpray, name: "Water Spray",
-               detail: "Soaks paper airplanes out of the sky instantly. 6 sprays.",
-               costs: [.droplet: 2, .rubber: 1], uses: 6),
+        Recipe(id: .spray, name: "All-Purpose Spray",
+               detail: "One can does it all: poison mist for bugs, instant soak for paper airplanes. 6 sprays.",
+               costs: [.droplet: 2, .fluff: 1, .rubber: 1], uses: 6),
         Recipe(id: .shoe, name: "The Shoe",
                detail: "One devastating stomp around you. Single use.",
                costs: [.metal: 3, .rubber: 2, .fluff: 2], uses: 1),
