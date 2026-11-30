@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage(GameSettings.walkBobKey) private var walkBob = true
     @AppStorage(GameSettings.damageEffectsKey) private var damageEffects = true
     @Environment(\.dismiss) private var dismiss
+    @State private var showJoystickEditor = false
 
     var body: some View {
         NavigationStack {
@@ -41,12 +42,15 @@ struct SettingsView: View {
 
                 if joystickFixed {
                     Section {
-                        JoystickPlacementPad(x: $joystickPosX, y: $joystickPosY)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                        Button {
+                            showJoystickEditor = true
+                        } label: {
+                            Label("Set Position On Screen", systemImage: "hand.draw.fill")
+                        }
                     } header: {
                         Text("Fixed Joystick Position")
                     } footer: {
-                        Text("Drag the dummy joystick to where your thumb rests. It stays on the left half — the right half is reserved for looking around.")
+                        Text("Opens a full-screen editor so you can drag the joystick to exactly where your thumb rests — at the real size it'll be in the game. It stays on the left half; the right half is reserved for looking around.")
                     }
                 }
 
@@ -68,51 +72,99 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showJoystickEditor) {
+            JoystickScreenEditor(x: $joystickPosX, y: $joystickPosY)
+        }
     }
 }
 
-/// Miniature landscape screen where the player drags a dummy joystick to
-/// choose its anchored position (stored normalized so it works on any screen).
-private struct JoystickPlacementPad: View {
+/// Full-screen editor where the player drags the joystick to exactly where
+/// their thumb rests, seeing it at the real size and position it'll occupy
+/// in-game. Position is stored normalized so it works on any screen.
+private struct JoystickScreenEditor: View {
     @Binding var x: Double
     @Binding var y: Double
+    @Environment(\.dismiss) private var dismiss
+
+    /// Matches the in-game joystick ring radius so this is truly WYSIWYG.
+    private let stickRadius: CGFloat = 55
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(.black.opacity(0.4))
+                Color.black.opacity(0.92).ignoresSafeArea()
+
                 // Right half: look area, off-limits to the joystick.
                 Rectangle()
-                    .fill(.white.opacity(0.05))
+                    .fill(.white.opacity(0.04))
                     .frame(width: geo.size.width / 2)
                     .position(x: geo.size.width * 0.75, y: geo.size.height / 2)
+                    .ignoresSafeArea()
                 Text("LOOK AREA")
-                    .font(.caption2.weight(.heavy))
-                    .foregroundStyle(.white.opacity(0.25))
+                    .font(.caption.weight(.heavy))
+                    .foregroundStyle(.white.opacity(0.22))
                     .position(x: geo.size.width * 0.75, y: geo.size.height / 2)
 
-                // The dummy joystick.
+                // Divider between move and look halves.
+                Rectangle()
+                    .fill(.white.opacity(0.12))
+                    .frame(width: 1)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    .ignoresSafeArea()
+
+                VStack {
+                    Text("Drag the joystick to where your thumb rests")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.black.opacity(0.5), in: Capsule())
+                        .padding(.top, 20)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("DONE")
+                            .font(.title3.weight(.black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 48)
+                            .padding(.vertical, 14)
+                            .background(.cyan, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 28)
+                }
+
+                // The joystick at its real size, draggable across the left half.
                 ZStack {
                     Circle()
-                        .stroke(.white.opacity(0.5), lineWidth: 2)
-                        .frame(width: 54, height: 54)
+                        .stroke(.white.opacity(0.45), lineWidth: 2)
+                        .frame(width: stickRadius * 2, height: stickRadius * 2)
                     Circle()
                         .fill(.white.opacity(0.45))
-                        .frame(width: 24, height: 24)
+                        .frame(width: 44, height: 44)
                 }
                 .position(x: geo.size.width * x, y: geo.size.height * y)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            x = min(max(Double(value.location.x / geo.size.width), 0.06), 0.45)
+                            y = min(max(Double(value.location.y / geo.size.height), 0.12), 0.9)
+                        }
+                )
             }
+            // Let a drag anywhere on the left half reposition the stick too.
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        guard value.location.x < geo.size.width / 2 else { return }
                         x = min(max(Double(value.location.x / geo.size.width), 0.06), 0.45)
-                        y = min(max(Double(value.location.y / geo.size.height), 0.15), 0.88)
+                        y = min(max(Double(value.location.y / geo.size.height), 0.12), 0.9)
                     }
             )
         }
-        .frame(height: 170)
+        .preferredColorScheme(.dark)
     }
 }
 

@@ -39,7 +39,7 @@ final class Interactable {
 /// everything else can be carried and placed as cover or barricades.
 final class PickupObject {
     enum Kind {
-        case pencil, pen, eraser, die
+        case pencil, pen, eraser, die, book
 
         /// Pens and pencils are scavenged as dual-wield weapon parts.
         var isWeaponStick: Bool { self == .pencil || self == .pen }
@@ -50,16 +50,19 @@ final class PickupObject {
             case .pen: return "Pen"
             case .eraser: return "Eraser"
             case .die: return "Die"
+            case .book: return "Book"
             }
         }
 
-        /// Collider footprint when placed in the world.
+        /// Default collider footprint when placed in the world. Books pass an
+        /// explicit per-instance size since they vary.
         var colliderSize: SIMD3<Float> {
             switch self {
             case .pencil: return [10, 0.6, 0.7]
             case .pen: return [9, 0.6, 0.7]
             case .eraser: return [2.6, 1.7, 1.6]   // tall enough to wall off ants
             case .die: return [1.2, 1.2, 1.2]
+            case .book: return [7, 1.1, 5]
             }
         }
     }
@@ -68,16 +71,20 @@ final class PickupObject {
     let entity: Entity
     let homePosition: SIMD3<Float>
     let homeOrientation: simd_quatf
+    /// Footprint used for collision and placement — defaults to the kind's
+    /// size, but books supply their own since every book is a different size.
+    let colliderSize: SIMD3<Float>
     var collider: BoxCollider?
     /// True while in the player's hands or consumed as a weapon part.
     var heldOrConsumed = false
 
-    init(kind: Kind, entity: Entity, position: SIMD3<Float>) {
+    init(kind: Kind, entity: Entity, position: SIMD3<Float>, colliderSize: SIMD3<Float>? = nil) {
         self.kind = kind
         self.entity = entity
         self.homePosition = position
         self.homeOrientation = entity.orientation
-        let size = kind.colliderSize
+        let size = colliderSize ?? kind.colliderSize
+        self.colliderSize = size
         self.collider = BoxCollider(center: position + SIMD3<Float>(0, size.y / 2, 0), size: size)
     }
 }
@@ -101,6 +108,11 @@ struct SceneRefs {
     let beaconOrb: ModelEntity
     let lampHead: Entity
     let lampBulb: ModelEntity
+    /// Root entities of the three convertibles, so the engine can ghost the
+    /// original object (make it translucent) once it's been repurposed.
+    let mugEntity: Entity
+    let lampEntity: Entity
+    let cableEntity: Entity
     let colliders: [BoxCollider]
     let spawnPoints: [SIMD3<Float>]
     let interactables: [Interactable]
@@ -336,10 +348,9 @@ enum DeskScene {
         if layout.hasKeyboard {
             buildKeyboard(root, colliders: &colliders)
         }
-        buildMug(root, colliders: &colliders)
-        buildBooks(root, colliders: &colliders)
-        let (lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
-        buildCable(root)
+        let mugEntity = buildMug(root, colliders: &colliders)
+        let (lampEntity, lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
+        let cableEntity = buildCable(root)
         buildExtraBlocks(root, colliders: &colliders)
         let beaconOrb = buildBeacon(root, colliders: &colliders)
         if includeEnvironment {
@@ -386,6 +397,7 @@ enum DeskScene {
                          swatter: rig.swatter, electricSwatter: rig.electricSwatter,
                          carryMount: rig.carryMount, pickups: pickups,
                          beaconOrb: beaconOrb, lampHead: lampHead, lampBulb: lampBulb,
+                         mugEntity: mugEntity, lampEntity: lampEntity, cableEntity: cableEntity,
                          colliders: colliders, spawnPoints: spawnPoints,
                          interactables: interactables,
                          beaconPos: beaconPos + SIMD3<Float>(0, 1.8, 0),
@@ -449,11 +461,12 @@ enum DeskScene {
         }
     }
 
-    private static func buildMug(_ root: Entity, colliders: inout [BoxCollider]) {
+    private static func buildMug(_ root: Entity, colliders: inout [BoxCollider]) -> Entity {
+        let mugRoot = Entity()
         let ceramic = matte(UIColor(red: 0.85, green: 0.3, blue: 0.25, alpha: 1), roughness: 0.4)
-        root.addChild(cylinder(height: 3.3, radius: 1.4, ceramic, at: mugPos + SIMD3<Float>(0, 1.65, 0)))
+        mugRoot.addChild(cylinder(height: 3.3, radius: 1.4, ceramic, at: mugPos + SIMD3<Float>(0, 1.65, 0)))
         // Coffee surface
-        root.addChild(cylinder(height: 0.08, radius: 1.25,
+        mugRoot.addChild(cylinder(height: 0.08, radius: 1.25,
                                matte(UIColor(red: 0.24, green: 0.15, blue: 0.08, alpha: 1), roughness: 0.3),
                                at: mugPos + SIMD3<Float>(0, 3.32, 0)))
         // Handle built from three small boxes forming a C on the +x side.
@@ -462,41 +475,42 @@ enum DeskScene {
         handleParent.addChild(box([0.9, 0.3, 0.3], ceramic, at: [0.15, 0.8, 0]))
         handleParent.addChild(box([0.9, 0.3, 0.3], ceramic, at: [0.15, -0.8, 0]))
         handleParent.addChild(box([0.3, 1.9, 0.3], ceramic, at: [0.55, 0, 0]))
-        root.addChild(handleParent)
+        mugRoot.addChild(handleParent)
+        root.addChild(mugRoot)
 
         colliders.append(BoxCollider(center: mugPos + SIMD3<Float>(0, 1.65, 0), size: [3.0, 3.3, 3.0]))
+        return mugRoot
     }
 
-    private static func buildBooks(_ root: Entity, colliders: inout [BoxCollider]) {
-        // Stacked books form climbable staircases and cover.
-        let palette: [UIColor] = [
-            UIColor(red: 0.2, green: 0.35, blue: 0.55, alpha: 1),
-            UIColor(red: 0.5, green: 0.2, blue: 0.2, alpha: 1),
-            UIColor(red: 0.22, green: 0.42, blue: 0.25, alpha: 1),
-            UIColor(red: 0.5, green: 0.4, blue: 0.2, alpha: 1),
-            UIColor(red: 0.35, green: 0.25, blue: 0.45, alpha: 1),
-        ]
-        let specs = layout.books.enumerated().map { index, book in
-            (book.0, book.1, book.2, palette[index % palette.count])
-        }
-        for (pos, size, yawAngle, color) in specs {
-            let book = box(size, matte(color, roughness: 0.75), at: pos, yaw: yawAngle)
-            // Pages: a slightly inset white band.
-            book.addChild(box([size.x * 0.96, size.y * 0.7, size.z * 0.98],
-                              matte(UIColor(white: 0.9, alpha: 1), roughness: 0.9),
-                              at: [0.1, 0, 0]))
-            root.addChild(book)
-            // Collide with the unrotated footprint — close enough for small yaws.
-            colliders.append(BoxCollider(center: pos, size: size))
-        }
+    /// Shared book palette, used by the carriable book pickups.
+    static let bookPalette: [UIColor] = [
+        UIColor(red: 0.2, green: 0.35, blue: 0.55, alpha: 1),
+        UIColor(red: 0.5, green: 0.2, blue: 0.2, alpha: 1),
+        UIColor(red: 0.22, green: 0.42, blue: 0.25, alpha: 1),
+        UIColor(red: 0.5, green: 0.4, blue: 0.2, alpha: 1),
+        UIColor(red: 0.35, green: 0.25, blue: 0.45, alpha: 1),
+    ]
+
+    /// A single book model with its origin at the bottom-center so it drops
+    /// onto surfaces cleanly like the other pickups.
+    private static func makeBookModel(size: SIMD3<Float>, color: UIColor) -> Entity {
+        let parent = Entity()
+        let body = box(size, matte(color, roughness: 0.75), at: [0, size.y / 2, 0])
+        // Pages: a slightly inset white band.
+        body.addChild(box([size.x * 0.96, size.y * 0.7, size.z * 0.98],
+                          matte(UIColor(white: 0.9, alpha: 1), roughness: 0.9),
+                          at: [0.1, 0, 0]))
+        parent.addChild(body)
+        return parent
     }
 
-    private static func buildLamp(_ root: Entity, colliders: inout [BoxCollider]) -> (Entity, ModelEntity) {
+    private static func buildLamp(_ root: Entity, colliders: inout [BoxCollider]) -> (Entity, Entity, ModelEntity) {
+        let lampRoot = Entity()
         let bodyMat = metal(UIColor(red: 0.25, green: 0.3, blue: 0.35, alpha: 1))
         // Base (walkable low disc) and pole (solid wall).
-        root.addChild(cylinder(height: 0.5, radius: 2.6, bodyMat, at: lampBasePos + SIMD3<Float>(0, 0.25, 0)))
+        lampRoot.addChild(cylinder(height: 0.5, radius: 2.6, bodyMat, at: lampBasePos + SIMD3<Float>(0, 0.25, 0)))
         colliders.append(BoxCollider(center: lampBasePos + SIMD3<Float>(0, 0.25, 0), size: [4.4, 0.5, 4.4]))
-        root.addChild(cylinder(height: 9, radius: 0.35, bodyMat, at: lampBasePos + SIMD3<Float>(0, 5.0, 0)))
+        lampRoot.addChild(cylinder(height: 9, radius: 0.35, bodyMat, at: lampBasePos + SIMD3<Float>(0, 5.0, 0)))
         colliders.append(BoxCollider(center: lampBasePos + SIMD3<Float>(0, 4.75, 0), size: [0.9, 9, 0.9]))
 
         // Angled arm from pole top toward the head.
@@ -506,7 +520,7 @@ enum DeskScene {
         let arm = ModelEntity(mesh: .generateCylinder(height: armLen, radius: 0.25), materials: [bodyMat])
         arm.position = poleTop + armVec / 2
         arm.orientation = simd_quatf(from: [0, 1, 0], to: armVec / armLen)
-        root.addChild(arm)
+        lampRoot.addChild(arm)
 
         // Shade (cone, opening downward) with the bulb underneath.
         let head = Entity()
@@ -516,8 +530,9 @@ enum DeskScene {
         head.addChild(shade)
         let bulb = sphere(radius: 0.7, matte(UIColor(white: 0.85, alpha: 1), roughness: 0.3), at: [0, -0.7, 0])
         head.addChild(bulb)
-        root.addChild(head)
-        return (head, bulb)
+        lampRoot.addChild(head)
+        root.addChild(lampRoot)
+        return (lampRoot, head, bulb)
     }
 
     /// Scanned-furniture stand-ins: plain slabs that read as "your stuff".
@@ -530,7 +545,8 @@ enum DeskScene {
         }
     }
 
-    private static func buildCable(_ root: Entity) {
+    private static func buildCable(_ root: Entity) -> Entity {
+        let cableRoot = Entity()
         // A charging cable snaking along one edge of the arena.
         let rubber = matte(UIColor(white: 0.92, alpha: 1), roughness: 0.6)
         let pts = layout.cablePoints
@@ -542,11 +558,13 @@ enum DeskScene {
             let seg = ModelEntity(mesh: .generateCylinder(height: len, radius: 0.22), materials: [rubber])
             seg.position = (a + b) / 2
             seg.orientation = simd_quatf(from: [0, 1, 0], to: d / len)
-            root.addChild(seg)
+            cableRoot.addChild(seg)
         }
         // Connector plug at one end.
-        root.addChild(box([1.0, 0.5, 0.6], matte(UIColor(white: 0.8, alpha: 1), roughness: 0.4),
+        cableRoot.addChild(box([1.0, 0.5, 0.6], matte(UIColor(white: 0.8, alpha: 1), roughness: 0.4),
                           at: cableB + SIMD3<Float>(0.6, 0.25, -0.1)))
+        root.addChild(cableRoot)
+        return cableRoot
     }
 
     /// Loose desk objects the player can pick up, carry, and repurpose.
@@ -566,8 +584,22 @@ enum DeskScene {
             case .pen: model = makePenModel()
             case .eraser: model = makeEraserModel()
             case .die: model = makeDieModel()
+            case .book: continue   // books come from layout.books, not pickupSpots
             }
             register(kind, model, at: spot)
+        }
+
+        // Books are carriable too: stacked staircases you can pick up, move,
+        // and restack as cover. Each keeps its own footprint for collision.
+        for (index, book) in layout.books.enumerated() {
+            let (center, size, yawAngle) = book
+            let color = bookPalette[index % bookPalette.count]
+            let model = makeBookModel(size: size, color: color)
+            let base = SIMD3<Float>(center.x, center.y - size.y / 2, center.z)
+            model.position = base
+            model.orientation = simd_quatf(angle: yawAngle, axis: [0, 1, 0])
+            root.addChild(model)
+            pickups.append(PickupObject(kind: .book, entity: model, position: base, colliderSize: size))
         }
         return pickups
     }

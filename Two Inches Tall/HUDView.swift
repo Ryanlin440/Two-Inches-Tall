@@ -19,7 +19,7 @@ struct HUDView: View {
             damageVignette
             crosshair
             topBar
-            settingsButton
+            topControls
             minimapOverlay
             centerMessages
             bottomLeftVitals
@@ -30,28 +30,49 @@ struct HUDView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
+        .sheet(isPresented: $showCrafting) {
+            CraftingView(engine: engine)
+                .presentationDetents([.medium, .large])
+        }
+        // Opening/closing the crafting sheet freezes the game, which also
+        // drops any joystick drag the modal interrupted mid-move.
+        .onChange(of: showCrafting) { _, open in
+            engine.setPaused(open)
+        }
     }
 
-    /// In-game settings gear, top-right corner.
-    private var settingsButton: some View {
+    /// Top-right cluster: craft, pause, and settings. Craft lives up here so
+    /// it's out of the way of the thumbs on the action pad.
+    private var topControls: some View {
         VStack {
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(9)
-                        .background(.black.opacity(0.4), in: Circle())
+                roundControl(symbol: "hammer.fill", tint: .orange) {
+                    showCrafting = true
                 }
-                .buttonStyle(.plain)
+                roundControl(symbol: "pause.fill", tint: .white) {
+                    engine.pauseMenuShown = true
+                    engine.setPaused(true)
+                }
+                roundControl(symbol: "gearshape.fill", tint: .white) {
+                    showSettings = true
+                }
             }
             .padding(.trailing, 16)
             .padding(.top, 6)
             Spacer()
         }
+    }
+
+    private func roundControl(symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint.opacity(0.95))
+                .frame(width: 38, height: 38)
+                .background(.black.opacity(0.45), in: Circle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var damageVignette: some View {
@@ -90,21 +111,20 @@ struct HUDView: View {
         VStack {
             HStack(spacing: 10) {
                 chip {
-                    Label("Wave \(max(engine.waveNumber, 1))/\(engine.totalWaves)",
-                          systemImage: "flag.fill")
+                    Label(engine.waveLabel, systemImage: "flag.fill")
                 }
                 chip {
                     Label("\(engine.enemiesRemaining)", systemImage: "ant.fill")
                 }
-                Spacer()
-                beaconBar
                 chip {
                     Label("\(engine.scrap)", systemImage: "gearshape.2.fill")
                         .foregroundStyle(.yellow)
                 }
+                Spacer()
+                beaconBar
             }
             .padding(.leading, 16)
-            .padding(.trailing, 60)   // room for the settings gear
+            .padding(.trailing, 150)   // room for the craft/pause/settings cluster
             .padding(.top, 8)
             Spacer()
         }
@@ -179,16 +199,10 @@ struct HUDView: View {
             Spacer()
             HStack {
                 Spacer()
-                VStack(alignment: .trailing, spacing: 18) {
+                VStack(alignment: .trailing, spacing: 14) {
                     itemsBar
+                    weaponHotbar
                     HStack(spacing: 16) {
-                        actionButton(symbol: "hammer.fill", label: "CRAFT") {
-                            showCrafting = true
-                        }
-                        actionButton(symbol: "arrow.triangle.2.circlepath",
-                                     label: "SWAP") {
-                            engine.swapWeapon()
-                        }
                         if !engine.arMode {
                             actionButton(symbol: "arrow.up", label: "JUMP") {
                                 engine.requestJump()
@@ -201,9 +215,31 @@ struct HUDView: View {
             .padding(.trailing, 24)
             .padding(.bottom, 34)
         }
-        .sheet(isPresented: $showCrafting) {
-            CraftingView(engine: engine)
-                .presentationDetents([.medium, .large])
+    }
+
+    /// Weapon hotbar: tap an icon to equip it directly (replaces the old
+    /// cycle-through SWAP button).
+    private var weaponHotbar: some View {
+        HStack(spacing: 8) {
+            ForEach(engine.availableWeapons, id: \.self) { weapon in
+                let selected = engine.currentWeapon == weapon
+                Button {
+                    engine.selectWeapon(weapon)
+                } label: {
+                    Image(systemName: weapon.symbol)
+                        .font(.headline)
+                        .foregroundStyle(selected ? .black : .white)
+                        .frame(width: 46, height: 46)
+                        .background(selected ? AnyShapeStyle(.cyan) : AnyShapeStyle(.black.opacity(0.5)),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(selected ? .white : .white.opacity(0.25),
+                                        lineWidth: selected ? 2 : 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -484,7 +520,7 @@ struct MenuOverlay: View {
                 VStack(alignment: .leading, spacing: 8) {
                     instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
                     instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
-                    instructionRow("arrow.triangle.2.circlepath", "SWAP weapons · walk over pens & pencils to dual-wield")
+                    instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
                     instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
                     instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                 }
@@ -507,6 +543,23 @@ struct MenuOverlay: View {
                     .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: 640)
+
+                // Endless mode: waves never stop and scale up forever.
+                Button {
+                    engine.endlessMode.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: engine.endlessMode ? "infinity.circle.fill" : "infinity.circle")
+                        Text(engine.endlessMode ? "ENDLESS MODE: ON" : "ENDLESS MODE: OFF")
+                            .font(.subheadline.weight(.heavy))
+                    }
+                    .foregroundStyle(engine.endlessMode ? .black : .white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(engine.endlessMode ? AnyShapeStyle(.yellow) : AnyShapeStyle(.white.opacity(0.12)),
+                                in: Capsule())
+                }
+                .buttonStyle(.plain)
 
                 Button {
                     engine.launch(ar: false)

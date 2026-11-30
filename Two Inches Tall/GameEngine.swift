@@ -132,6 +132,19 @@ final class GameEngine {
     // MARK: - State observed by the HUD
 
     var phase: Phase = .menu
+    /// Simulation freeze — set while the pause menu or crafting sheet is open.
+    var paused = false
+    /// Drives the in-game pause overlay (distinct from `paused`, which the
+    /// crafting sheet also sets).
+    var pauseMenuShown = false
+    /// Endless mode: waves never stop and scale up forever.
+    var endlessMode = false
+    /// Bumped to tell the touch-control layer to drop a stuck joystick knob
+    /// (e.g. when a modal steals the in-progress drag).
+    var controlsResetToken = 0
+    /// True once two weapon sticks are scavenged (observable so the hotbar
+    /// can react).
+    var dualUnlocked = false
     var playerHP: Double = Config.playerMaxHP
     var beaconHP: Double = Config.beaconMaxHP
     var scrap: Int = Config.startingScrap
@@ -177,7 +190,14 @@ final class GameEngine {
         selectedRoom == nil ? Waves.table(for: level) : Waves.scanned
     }
 
-    var totalWaves: Int { waveTable.count }
+    var totalWaves: Int { endlessMode ? Int.max : waveTable.count }
+
+    /// Wave counter shown in the HUD — "3/5" for finite levels, "3 · ∞" endless.
+    var waveLabel: String {
+        endlessMode
+            ? "Wave \(max(waveNumber, 1)) · ∞"
+            : "Wave \(max(waveNumber, 1))/\(waveTable.count)"
+    }
 
     // MARK: - Input (written by gesture handlers, read by the loop)
 
@@ -401,6 +421,8 @@ final class GameEngine {
         waveState = .idle
         countdown = nil
         convertPrompt = nil
+        paused = false
+        pauseMenuShown = false
         resetPlayer(refs)
 
         phase = .playing
@@ -411,23 +433,55 @@ final class GameEngine {
         }
     }
 
-    func swapWeapon() {
-        guard phase == .playing, let refs else { return }
-        var cycle: [WeaponType] = [.rapier, .slingshot]
-        if stickCount >= 2 { cycle.append(.dualSticks) }
+    /// Weapons currently available to equip, in hotbar order.
+    var availableWeapons: [WeaponType] {
+        var list: [WeaponType] = [.rapier, .slingshot]
+        if dualUnlocked { list.append(.dualSticks) }
         if hasElectricSwatter {
-            cycle.append(.electricSwatter)
+            list.append(.electricSwatter)
         } else if hasSwatter {
-            cycle.append(.swatter)
+            list.append(.swatter)
         }
+        return list
+    }
+
+    func swapWeapon() {
+        let cycle = availableWeapons
         let index = cycle.firstIndex(of: currentWeapon) ?? 0
-        currentWeapon = cycle[(index + 1) % cycle.count]
-        refs.rapier.isEnabled = currentWeapon == .rapier
-        refs.slingshot.isEnabled = currentWeapon == .slingshot
-        refs.dualSticks.isEnabled = currentWeapon == .dualSticks
-        refs.swatter.isEnabled = currentWeapon == .swatter
-        refs.electricSwatter.isEnabled = currentWeapon == .electricSwatter
+        selectWeapon(cycle[(index + 1) % cycle.count])
+    }
+
+    /// Hotbar tap: equip a specific weapon directly.
+    func selectWeapon(_ type: WeaponType) {
+        guard phase == .playing, let refs, availableWeapons.contains(type) else { return }
+        currentWeapon = type
+        refs.rapier.isEnabled = type == .rapier
+        refs.slingshot.isEnabled = type == .slingshot
+        refs.dualSticks.isEnabled = type == .dualSticks
+        refs.swatter.isEnabled = type == .swatter
+        refs.electricSwatter.isEnabled = type == .electricSwatter
         attackCooldown = min(attackCooldown, 0.2)
+    }
+
+    /// Freeze/unfreeze the simulation (pause menu or crafting sheet). Pausing
+    /// also clears input so a drag interrupted by the modal doesn't stick.
+    func setPaused(_ p: Bool) {
+        guard phase == .playing else { return }
+        paused = p
+        if p {
+            moveInput = .zero
+            pendingLook = .zero
+            attackQueued = false
+            jumpQueued = false
+            controlsResetToken += 1
+        }
+    }
+
+    /// Leave the current run and return to the main menu.
+    func quitToMenu() {
+        paused = false
+        pauseMenuShown = false
+        phase = .menu
     }
 
     func requestJump() { jumpQueued = true }
@@ -442,12 +496,14 @@ final class GameEngine {
         switch target.kind {
         case .lamp:
             convertLamp(refs)
+            ghost(refs.lampEntity)
             showMessage("Heat turret built from the lamp — pick it up to redeploy it anywhere!")
         case .mug:
             let steam = DeskScene.makeSteamZone()
             steam.position = refs.mugPos
             refs.dynamicRoot.addChild(steam)
             steamDevice = DefenseDevice(kind: .steam, entity: steam, pos: refs.mugPos)
+            ghost(refs.mugEntity)
             showMessage("Mug tipped — scalding spill slows and burns crawlers! Pick it up to move it.")
         case .cable:
             let wire = DeskScene.makeTripwire(from: refs.cableA, to: refs.cableB)
@@ -457,6 +513,7 @@ final class GameEngine {
             device.endA = refs.cableA
             device.endB = refs.cableB
             tripDevice = device
+            ghost(refs.cableEntity)
             showMessage("Cable electrified — tripwire armed! Pick it up to redeploy it.")
         }
         convertPrompt = nil
@@ -467,9 +524,15 @@ final class GameEngine {
 
     private func update(deltaTime: Float) {
         let dt = min(deltaTime, 1.0 / 20.0)
-        time += Double(dt)
         guard let refs else { return }
 
+        // Paused: keep rendering the beacon's idle pulse but advance nothing.
+        if phase == .playing && paused {
+            updateBeaconVisual(refs)
+            return
+        }
+
+        time += Double(dt)
         updateBeaconVisual(refs)
         guard phase == .playing else { return }
 
@@ -565,13 +628,19 @@ final class GameEngine {
 
         var p = playerPos
         let oldFeet = playerPos.y
+        // Escape valve: if we're already wedged *inside* a solid (e.g. an
+        // eraser dropped on top of us), suspend collision so we can walk free
+        // instead of being trapped with every direction blocked.
+        let stuck = horizontalBlocked(x: p.x, z: p.z, feetY: oldFeet,
+                                      radius: Config.playerRadius * 0.4,
+                                      climb: climb, height: Config.playerHeight, refs: refs)
         let nx = p.x + delta.x
-        if !horizontalBlocked(x: nx, z: p.z, feetY: oldFeet, radius: Config.playerRadius,
+        if stuck || !horizontalBlocked(x: nx, z: p.z, feetY: oldFeet, radius: Config.playerRadius,
                               climb: climb, height: Config.playerHeight, refs: refs) {
             p.x = nx
         }
         let nz = p.z + delta.z
-        if !horizontalBlocked(x: p.x, z: nz, feetY: oldFeet, radius: Config.playerRadius,
+        if stuck || !horizontalBlocked(x: p.x, z: nz, feetY: oldFeet, radius: Config.playerRadius,
                               climb: climb, height: Config.playerHeight, refs: refs) {
             p.z = nz
         }
@@ -670,6 +739,7 @@ final class GameEngine {
     private func resetPickups(_ refs: SceneRefs) {
         carried = nil
         stickCount = 0
+        dualUnlocked = false
         pickupPrompt = nil
         dieRoll = nil
         nextDieRollAllowed = 0
@@ -680,7 +750,7 @@ final class GameEngine {
             obj.entity.position = obj.homePosition
             obj.entity.orientation = obj.homeOrientation
             obj.entity.isEnabled = true
-            let size = obj.kind.colliderSize
+            let size = obj.colliderSize
             obj.collider = BoxCollider(center: obj.homePosition + SIMD3<Float>(0, size.y / 2, 0),
                                        size: size)
         }
@@ -757,7 +827,8 @@ final class GameEngine {
             obj.entity.removeFromParent()
             stickCount += 1
             if stickCount >= 2 {
-                showMessage("DUAL WIELD unlocked — tap SWAP to fight with pen & pencil!", duration: 5)
+                dualUnlocked = true
+                showMessage("DUAL WIELD unlocked — tap it in the hotbar to fight with pen & pencil!", duration: 5)
             } else {
                 showMessage("\(obj.kind.title) scavenged! Find one more pen or pencil to dual-wield.", duration: 5)
             }
@@ -792,7 +863,7 @@ final class GameEngine {
         refs.root.addChild(obj.entity)
         obj.entity.position = [target.x, ground, target.z]
         obj.entity.orientation = obj.homeOrientation
-        let size = obj.kind.colliderSize
+        let size = obj.colliderSize
         obj.collider = BoxCollider(center: [target.x, ground + size.y / 2, target.z], size: size)
         obj.heldOrConsumed = false
         carried = nil
@@ -1435,10 +1506,24 @@ final class GameEngine {
         lampBeam = beam
     }
 
+    /// Makes a converted original object translucent, so the leftover mug /
+    /// lamp / cable reads as "already repurposed" once its defense is carried
+    /// off, rather than appearing as a solid duplicate.
+    private func ghost(_ entity: Entity) {
+        entity.components.set(OpacityComponent(opacity: 0.22))
+    }
+
+    private func unghost(_ entity: Entity) {
+        entity.components.remove(OpacityComponent.self)
+    }
+
     private func revertConversions(_ refs: SceneRefs) {
         if turretDevice != nil, !originalBulbMaterials.isEmpty {
             refs.lampBulb.model?.materials = originalBulbMaterials
         }
+        unghost(refs.mugEntity)
+        unghost(refs.lampEntity)
+        unghost(refs.cableEntity)
         // Carried devices live on the carry mount, not dynamicRoot, so
         // detach every device entity explicitly.
         for device in devices {
@@ -1488,7 +1573,7 @@ final class GameEngine {
             if enemies.isEmpty {
                 scrap += Config.waveClearBonus
                 recordBestWave(waveNumber)
-                if waveNumber >= waveTable.count {
+                if !endlessMode && waveNumber >= waveTable.count {
                     phase = .victory
                     message = nil
                     countdown = nil
@@ -1500,9 +1585,21 @@ final class GameEngine {
         }
     }
 
+    /// Enemy composition for a wave number. Beyond the level's table (endless
+    /// mode) the last wave keeps scaling up.
+    private func waveSpec(forWave n: Int) -> WaveSpec {
+        let table = waveTable
+        if n <= table.count { return table[n - 1] }
+        let over = n - table.count
+        let base = table.last ?? WaveSpec(crawlers: 6, gliders: 2, swarmers: 3)
+        return WaveSpec(crawlers: base.crawlers + over * 2,
+                        gliders: base.gliders + over,
+                        swarmers: base.swarmers + over * 2)
+    }
+
     private func startWave(_ refs: SceneRefs) {
         waveNumber += 1
-        let spec = waveTable[waveNumber - 1]
+        let spec = waveSpec(forWave: waveNumber)
         var queue: [EnemyKind] = []
         queue.append(contentsOf: Array(repeating: EnemyKind.crawler, count: spec.crawlers))
         queue.append(contentsOf: Array(repeating: EnemyKind.glider, count: spec.gliders))

@@ -33,7 +33,7 @@ struct GameScreen: View {
             case .victory:
                 EndOverlay(engine: engine,
                            title: "DESK DEFENDED!",
-                           subtitle: "All 3 waves repelled. The beacon hums happily.",
+                           subtitle: "Every wave repelled. The beacon hums happily.",
                            tint: .cyan)
             case .defeat:
                 EndOverlay(engine: engine,
@@ -42,6 +42,10 @@ struct GameScreen: View {
                            tint: .red)
             case .playing:
                 EmptyView()
+            }
+
+            if engine.phase == .playing && engine.pauseMenuShown {
+                PauseOverlay(engine: engine)
             }
         }
         .persistentSystemOverlays(.hidden)
@@ -114,6 +118,13 @@ private struct TouchControlsView: View {
                     )
             }
             .ignoresSafeArea()
+            // A modal (craft / pause) can steal an in-progress drag without
+            // ever firing onEnded, leaving the knob stuck. The engine bumps
+            // this token so we can clear the visual + stop moving.
+            .onChange(of: engine.controlsResetToken) { _, _ in
+                stickOrigin = nil
+                stickOffset = .zero
+            }
 
             // Joystick visual: always visible in fixed mode, touch-following
             // in free mode.
@@ -131,5 +142,61 @@ private struct TouchControlsView: View {
                 .allowsHitTesting(false)
             }
         }
+    }
+}
+
+// MARK: - Pause overlay
+
+/// In-game pause menu: resume, open settings, or quit back to the menu.
+struct PauseOverlay: View {
+    let engine: GameEngine
+    @State private var showSettings = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.72).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Text("PAUSED")
+                    .font(.system(size: 40, weight: .black, design: .rounded))
+                    .foregroundStyle(.cyan)
+
+                Button {
+                    engine.pauseMenuShown = false
+                    engine.setPaused(false)
+                } label: {
+                    pauseLabel("RESUME", tint: .cyan, filled: true)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showSettings = true
+                } label: {
+                    pauseLabel("SETTINGS", tint: .white, filled: false)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.quitToMenu()
+                } label: {
+                    pauseLabel("QUIT TO MENU", tint: .red, filled: false)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding()
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
+    }
+
+    private func pauseLabel(_ text: String, tint: Color, filled: Bool) -> some View {
+        Text(text)
+            .font(.title3.weight(.black))
+            .foregroundStyle(filled ? .black : .white)
+            .frame(maxWidth: 260)
+            .padding(.vertical, 14)
+            .background(filled ? AnyShapeStyle(tint) : AnyShapeStyle(.white.opacity(0.14)),
+                        in: Capsule())
+            .overlay(Capsule().stroke(tint.opacity(filled ? 0 : 0.6), lineWidth: 1.5))
     }
 }
