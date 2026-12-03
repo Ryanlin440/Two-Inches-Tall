@@ -185,7 +185,7 @@ struct PauseOverlay: View {
             .padding()
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            SettingsView(engine: engine)
         }
     }
 

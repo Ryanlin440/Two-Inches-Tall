@@ -58,12 +58,16 @@ enum Config {
     static let cableRearmTime: Double = 2.0
 }
 
-enum WeaponType: CaseIterable {
+enum WeaponType: String, CaseIterable, Codable {
     case rapier
     case slingshot
     case dualSticks       // scavenged pen + pencil, unlocked by picking both up
     case swatter          // crafted fly swatter
     case electricSwatter  // crafted upgrade: stuns and chains
+    case crossbow         // crafted paperclip crossbow: piercing bolts
+    case sprayGun         // the all-purpose spray, wielded as a weapon (uses charges)
+    case needleBlaster    // fusion: rapier + slingshot
+    case stormSticks      // fusion: dual sticks + a swatter
 
     var displayName: String {
         switch self {
@@ -72,6 +76,10 @@ enum WeaponType: CaseIterable {
         case .dualSticks: return "Dual Pen & Pencil"
         case .swatter: return "Fly Swatter"
         case .electricSwatter: return "Electric Swatter"
+        case .crossbow: return "Paperclip Crossbow"
+        case .sprayGun: return "All-Purpose Spray"
+        case .needleBlaster: return "Needle Blaster"
+        case .stormSticks: return "Storm Sticks"
         }
     }
 
@@ -82,6 +90,10 @@ enum WeaponType: CaseIterable {
         case .dualSticks: return "pencil.and.outline"
         case .swatter: return "circle.grid.3x3.fill"
         case .electricSwatter: return "bolt.circle.fill"
+        case .crossbow: return "arrow.up.forward"
+        case .sprayGun: return "aqi.medium"
+        case .needleBlaster: return "wand.and.rays"
+        case .stormSticks: return "bolt.badge.clock.fill"
         }
     }
 
@@ -92,6 +104,10 @@ enum WeaponType: CaseIterable {
         case .dualSticks: return 0.18
         case .swatter: return 0.6
         case .electricSwatter: return 0.65
+        case .crossbow: return 1.1
+        case .sprayGun: return 0.8
+        case .needleBlaster: return 0.5
+        case .stormSticks: return 0.2
         }
     }
 
@@ -102,6 +118,18 @@ enum WeaponType: CaseIterable {
         case .dualSticks: return 22
         case .swatter: return 45
         case .electricSwatter: return 60
+        case .crossbow: return 75
+        case .sprayGun: return 40
+        case .needleBlaster: return 48
+        case .stormSticks: return 28
+        }
+    }
+
+    /// Weapons whose attack is a shot rather than a melee swing (HUD label).
+    var isRanged: Bool {
+        switch self {
+        case .slingshot, .crossbow, .needleBlaster: return true
+        default: return false
         }
     }
 }
@@ -110,12 +138,18 @@ enum EnemyKind {
     case crawler    // wind-up toy: slow, tough, chews on the beacon
     case glider     // paper airplane: flies in and kamikazes the beacon
     case swarmer    // dust-bunny mite: fast, fragile, harasses the player
+    case wasp       // toy wasp: flies straight at the player and stings
+    case toyCar     // wind-up racer: fast, armored, rams the beacon
+    case queen      // queen ant: huge, tanky, births swarmers as she marches
 
     var maxHP: Double {
         switch self {
         case .crawler: return 60
         case .glider: return 30
         case .swarmer: return 15
+        case .wasp: return 45
+        case .toyCar: return 130
+        case .queen: return 420
         }
     }
 
@@ -124,6 +158,9 @@ enum EnemyKind {
         case .crawler: return 2.2
         case .glider: return 3.4
         case .swarmer: return 4.4
+        case .wasp: return 3.9
+        case .toyCar: return 5.0
+        case .queen: return 1.4
         }
     }
 
@@ -132,6 +169,9 @@ enum EnemyKind {
         case .crawler: return 0.8
         case .glider: return 0.7
         case .swarmer: return 0.4
+        case .wasp: return 0.5
+        case .toyCar: return 1.0
+        case .queen: return 1.4
         }
     }
 
@@ -141,16 +181,22 @@ enum EnemyKind {
         case .crawler: return 0.6
         case .glider: return 0
         case .swarmer: return 0.45
+        case .wasp: return 0.5
+        case .toyCar: return 0.6
+        case .queen: return 1.1
         }
     }
 
-    var flies: Bool { self == .glider }
+    var flies: Bool { self == .glider || self == .wasp }
 
     var scrapValue: Int {
         switch self {
         case .crawler: return 8
         case .glider: return 10
         case .swarmer: return 4
+        case .wasp: return 12
+        case .toyCar: return 16
+        case .queen: return 45
         }
     }
 
@@ -159,6 +205,9 @@ enum EnemyKind {
         case .crawler: return 6
         case .glider: return 0   // gliders explode instead (12 burst damage)
         case .swarmer: return 4
+        case .wasp: return 0     // wasps hunt the player instead
+        case .toyCar: return 10
+        case .queen: return 15
         }
     }
 
@@ -167,6 +216,9 @@ enum EnemyKind {
         case .crawler: return 12
         case .glider: return 0
         case .swarmer: return 8
+        case .wasp: return 14
+        case .toyCar: return 16
+        case .queen: return 22
         }
     }
 }
@@ -175,6 +227,10 @@ struct WaveSpec {
     let crawlers: Int
     let gliders: Int
     let swarmers: Int
+    // Late-game specials — default to none so the basic tables stay terse.
+    var wasps = 0
+    var cars = 0
+    var queens = 0
 }
 
 // MARK: - Levels
@@ -308,6 +364,8 @@ enum UsableKind: String, CaseIterable, Hashable {
 enum CraftableID: String, CaseIterable, Hashable {
     case swatter
     case electricSwatter
+    case crossbow
+    case magnet
     case spray
     case shoe
     case decoy
@@ -329,8 +387,14 @@ struct Recipe {
         Recipe(id: .electricSwatter, name: "Electric Swatter",
                detail: "Upgraded swatter: stuns and chains lightning. Requires the Fly Swatter.",
                costs: [.battery: 1, .metal: 1], uses: 0),
+        Recipe(id: .crossbow, name: "Paperclip Crossbow",
+               detail: "Bent-paperclip crossbow. Fires piercing staple bolts straight through enemy lines.",
+               costs: [.metal: 3, .rubber: 2], uses: 0),
+        Recipe(id: .magnet, name: "Scrap Magnet",
+               detail: "A pocket magnet you keep on you — nearby crafting materials fly into your hands automatically.",
+               costs: [.metal: 2, .battery: 1], uses: 0),
         Recipe(id: .spray, name: "All-Purpose Spray",
-               detail: "One can does it all: poison mist for bugs, instant soak for paper airplanes. 6 sprays.",
+               detail: "A weapon for your hotbar: poison mist for bugs, instant soak for paper airplanes. 6 sprays per craft.",
                costs: [.droplet: 2, .fluff: 1, .rubber: 1], uses: 6),
         Recipe(id: .shoe, name: "The Shoe",
                detail: "One devastating stomp around you. Single use.",
@@ -342,6 +406,34 @@ struct Recipe {
                detail: "Placeable zone that poisons ants for 25 seconds. 2 traps.",
                costs: [.droplet: 1, .match: 1, .fluff: 1], uses: 2),
     ]
+}
+
+// MARK: - Saved run
+
+/// Mid-run progress snapshot, saved from the settings menu and resumable from
+/// the main menu. Captures stats and inventory; the wave restarts from its
+/// countdown (placed defenses and live enemies are not preserved).
+struct RunSave: Codable {
+    var levelRaw: String
+    var roomName: String?
+    var arMode: Bool
+    var endless: Bool
+    var wave: Int
+    var scrap: Int
+    var playerHP: Double
+    var beaconHP: Double
+    var materials: [String: Int]
+    var stock: [String: Int]
+    var hasSwatter: Bool
+    var hasElectricSwatter: Bool
+    var hasCrossbow: Bool
+    var hasMagnet: Bool
+    var hasNeedleBlaster: Bool
+    var hasStormSticks: Bool
+    var dualUnlocked: Bool
+    var weaponLevels: [String: Int]
+
+    static let defaultsKey = "savedRun"
 }
 
 // MARK: - Minimap

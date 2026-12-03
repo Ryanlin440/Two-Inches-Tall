@@ -102,6 +102,9 @@ struct SceneRefs {
     let dualSticks: Entity
     let swatter: Entity
     let electricSwatter: Entity
+    /// Handheld models for the crafted/fused weapons (crossbow, spray can,
+    /// needle blaster, storm sticks), keyed by weapon type.
+    let extraWeapons: [WeaponType: Entity]
     /// Attachment point in front of the camera for carried objects.
     let carryMount: Entity
     let pickups: [PickupObject]
@@ -395,6 +398,7 @@ enum DeskScene {
                          rapier: rig.rapier, slingshot: rig.slingshot,
                          dualSticks: rig.dualSticks,
                          swatter: rig.swatter, electricSwatter: rig.electricSwatter,
+                         extraWeapons: rig.extraWeapons,
                          carryMount: rig.carryMount, pickups: pickups,
                          beaconOrb: beaconOrb, lampHead: lampHead, lampBulb: lampBulb,
                          mugEntity: mugEntity, lampEntity: lampEntity, cableEntity: cableEntity,
@@ -702,6 +706,7 @@ enum DeskScene {
         let dualSticks: Entity
         let swatter: Entity
         let electricSwatter: Entity
+        let extraWeapons: [WeaponType: Entity]
         let carryMount: Entity
     }
 
@@ -733,6 +738,17 @@ enum DeskScene {
         electricSwatter.isEnabled = false
         pitchNode.addChild(electricSwatter)
 
+        let extraWeapons: [WeaponType: Entity] = [
+            .crossbow: buildCrossbow(),
+            .sprayGun: buildSprayCan(),
+            .needleBlaster: buildNeedleBlaster(),
+            .stormSticks: buildStormSticks(),
+        ]
+        for (_, weapon) in extraWeapons {
+            weapon.isEnabled = false
+            pitchNode.addChild(weapon)
+        }
+
         let carryMount = Entity()
         carryMount.position = [0, -0.55, -1.6]
         carryMount.scale = SIMD3<Float>(repeating: 0.35)
@@ -741,6 +757,7 @@ enum DeskScene {
         return PlayerRig(player: player, pitch: pitchNode, camera: camera,
                          rapier: rapier, slingshot: slingshot, dualSticks: dualSticks,
                          swatter: swatter, electricSwatter: electricSwatter,
+                         extraWeapons: extraWeapons,
                          carryMount: carryMount)
     }
 
@@ -937,6 +954,112 @@ enum DeskScene {
         return parent
     }
 
+    /// Paperclip crossbow: a bent-wire bow mounted across a wooden stock,
+    /// loaded with a staple bolt.
+    private static func buildCrossbow() -> Entity {
+        let parent = Entity()
+        parent.position = [0.36, -0.38, -0.6]
+        let wood = matte(UIColor(red: 0.6, green: 0.45, blue: 0.3, alpha: 1), roughness: 0.6)
+        let wire = metal(UIColor(white: 0.75, alpha: 1))
+        let stock = ModelEntity(mesh: .generateBox(width: 0.08, height: 0.08, depth: 1.0), materials: [wood])
+        stock.position = [0, 0, -0.4]
+        parent.addChild(stock)
+        // Bow limbs: two angled wire arms near the muzzle.
+        for side: Float in [-1, 1] {
+            let limb = ModelEntity(mesh: .generateCylinder(height: 0.55, radius: 0.03), materials: [wire])
+            limb.position = [side * 0.22, 0, -0.82]
+            limb.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+                * simd_quatf(angle: side * 0.35, axis: [1, 0, 0])
+            parent.addChild(limb)
+        }
+        // Bowstring and the loaded staple bolt.
+        let string = ModelEntity(mesh: .generateBox(width: 0.86, height: 0.025, depth: 0.025),
+                                 materials: [matte(UIColor(white: 0.9, alpha: 1), roughness: 0.9)])
+        string.position = [0, 0, -0.68]
+        parent.addChild(string)
+        let bolt = ModelEntity(mesh: .generateCylinder(height: 0.7, radius: 0.025), materials: [wire])
+        bolt.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        bolt.position = [0, 0.05, -0.75]
+        parent.addChild(bolt)
+        return parent
+    }
+
+    /// Handheld spray can: the all-purpose spray as a wieldable weapon.
+    private static func buildSprayCan() -> Entity {
+        let parent = Entity()
+        parent.position = [0.38, -0.42, -0.55]
+        let can = ModelEntity(mesh: .generateCylinder(height: 0.55, radius: 0.14),
+                              materials: [matte(UIColor(red: 0.2, green: 0.75, blue: 0.6, alpha: 1), roughness: 0.35)])
+        can.position = [0, 0, 0]
+        parent.addChild(can)
+        let label = ModelEntity(mesh: .generateCylinder(height: 0.26, radius: 0.142),
+                                materials: [matte(UIColor(white: 0.95, alpha: 1), roughness: 0.6)])
+        parent.addChild(label)
+        let nozzle = ModelEntity(mesh: .generateBox(width: 0.08, height: 0.1, depth: 0.14),
+                                 materials: [matte(UIColor(white: 0.25, alpha: 1), roughness: 0.5)])
+        nozzle.position = [0, 0.33, -0.04]
+        parent.addChild(nozzle)
+        return parent
+    }
+
+    /// Needle blaster: rapier blade fused between slingshot prongs — stabs
+    /// up close and launches piercing needles.
+    private static func buildNeedleBlaster() -> Entity {
+        let parent = Entity()
+        parent.position = [0.38, -0.35, -0.55]
+        let wood = matte(UIColor(red: 0.6, green: 0.45, blue: 0.3, alpha: 1), roughness: 0.6)
+        let needleMat = matte(UIColor(red: 0.85, green: 0.72, blue: 0.5, alpha: 1), roughness: 0.5)
+        let handle = ModelEntity(mesh: .generateCylinder(height: 0.4, radius: 0.055), materials: [wood])
+        handle.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        handle.position = [0, 0, 0.1]
+        parent.addChild(handle)
+        for side: Float in [-1, 1] {
+            let prong = ModelEntity(mesh: .generateCylinder(height: 0.4, radius: 0.04), materials: [wood])
+            prong.position = [side * 0.14, 0, -0.25]
+            prong.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+                * simd_quatf(angle: side * 0.3, axis: [0, 0, 1])
+            parent.addChild(prong)
+        }
+        let blade = ModelEntity(mesh: .generateCylinder(height: 1.4, radius: 0.045), materials: [needleMat])
+        blade.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        blade.position = [0, 0, -0.8]
+        parent.addChild(blade)
+        let tip = ModelEntity(mesh: .generateCone(height: 0.18, radius: 0.045), materials: [needleMat])
+        tip.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        tip.position = [0, 0, -1.55]
+        parent.addChild(tip)
+        // Band stretched between the prongs behind the blade.
+        let band = ModelEntity(mesh: .generateBox(width: 0.34, height: 0.035, depth: 0.035),
+                               materials: [matte(UIColor(red: 0.75, green: 0.6, blue: 0.2, alpha: 1), roughness: 0.9)])
+        band.position = [0, 0, -0.1]
+        parent.addChild(band)
+        return parent
+    }
+
+    /// Storm sticks: the dual pen & pencil crackling with swatter electricity.
+    private static func buildStormSticks() -> Entity {
+        let parent = Entity()
+        parent.position = [0, -0.35, -0.5]
+        let pencilMat = matte(UIColor(red: 0.95, green: 0.72, blue: 0.2, alpha: 1))
+        let penMat = matte(UIColor(red: 0.15, green: 0.3, blue: 0.75, alpha: 1), roughness: 0.4)
+        for (side, mat) in [(Float(-0.4), penMat), (Float(0.4), pencilMat)] {
+            let blade = ModelEntity(mesh: .generateCylinder(height: 1.3, radius: 0.05), materials: [mat])
+            blade.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            blade.position = [side, 0, -0.6]
+            parent.addChild(blade)
+            // Glowing electric tip instead of a plain cone.
+            let tip = ModelEntity(mesh: .generateSphere(radius: 0.07), materials: [glow(UIColor.yellow)])
+            tip.position = [side, 0, -1.3]
+            parent.addChild(tip)
+        }
+        // Arcing spark between the two tips.
+        let arc = ModelEntity(mesh: .generateBox(width: 0.78, height: 0.02, depth: 0.02),
+                              materials: [glow(UIColor.cyan)])
+        arc.position = [0, 0, -1.3]
+        parent.addChild(arc)
+        return parent
+    }
+
     // MARK: - Spawnable models
 
     static func makeEnemy(_ kind: EnemyKind) -> Entity {
@@ -944,6 +1067,9 @@ enum DeskScene {
         case .crawler: return makeCrawler()
         case .glider: return makeGlider()
         case .swarmer: return makeSwarmer()
+        case .wasp: return makeWasp()
+        case .toyCar: return makeToyCar()
+        case .queen: return makeQueen()
         }
     }
 
@@ -1035,6 +1161,102 @@ enum DeskScene {
         makeAnt(scale: 0.55,
                 bodyColor: UIColor(red: 0.25, green: 0.18, blue: 0.3, alpha: 1),
                 eyeColor: UIColor.red)
+    }
+
+    /// Toy wasp: striped body, translucent wings, and a stinger. Hunts the
+    /// player rather than the beacon. Faces -Z like the ants.
+    private static func makeWasp() -> Entity {
+        let e = Entity()
+        let yellow = matte(UIColor(red: 0.95, green: 0.8, blue: 0.2, alpha: 1), roughness: 0.5)
+        let black = matte(UIColor(white: 0.1, alpha: 1), roughness: 0.6)
+
+        let head = sphere(radius: 0.26, black, at: [0, 0.5, -0.55])
+        e.addChild(head)
+        e.addChild(sphere(radius: 0.3, yellow, at: [0, 0.5, -0.1]))
+        // Striped abdomen: alternating yellow/black bands.
+        for (i, mat) in [yellow, black, yellow].enumerated() {
+            let band = ModelEntity(mesh: .generateSphere(radius: 0.3 - Float(i) * 0.05), materials: [mat])
+            band.position = [0, 0.5, 0.3 + Float(i) * 0.22]
+            e.addChild(band)
+        }
+        // Stinger.
+        let stinger = ModelEntity(mesh: .generateCone(height: 0.3, radius: 0.08), materials: [black])
+        stinger.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        stinger.position = [0, 0.5, 0.95]
+        e.addChild(stinger)
+        // Translucent wings.
+        var wingMat = UnlitMaterial(color: UIColor(white: 0.9, alpha: 1))
+        wingMat.blending = .transparent(opacity: .init(floatLiteral: 0.4))
+        for side: Float in [-1, 1] {
+            let wing = ModelEntity(mesh: .generatePlane(width: 0.7, depth: 0.35), materials: [wingMat])
+            wing.position = [side * 0.42, 0.72, 0]
+            wing.orientation = simd_quatf(angle: side * 0.35, axis: [0, 0, 1])
+            e.addChild(wing)
+        }
+        // Angry red eyes.
+        for side: Float in [-1, 1] {
+            e.addChild(sphere(radius: 0.07, glow(UIColor.red), at: [side * 0.13, 0.58, -0.72]))
+        }
+        return e
+    }
+
+    /// Wind-up toy race car: fast, armored, rams the beacon.
+    private static func makeToyCar() -> Entity {
+        let e = Entity()
+        let shell = matte(UIColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1), roughness: 0.3)
+        let dark = matte(UIColor(white: 0.12, alpha: 1), roughness: 0.6)
+        // Body and cabin, nose toward -Z.
+        let body = ModelEntity(mesh: .generateBox(width: 1.1, height: 0.5, depth: 2.0, cornerRadius: 0.18),
+                               materials: [shell])
+        body.position = [0, 0.45, 0]
+        e.addChild(body)
+        let cabin = ModelEntity(mesh: .generateBox(width: 0.85, height: 0.4, depth: 0.9, cornerRadius: 0.15),
+                                materials: [matte(UIColor(white: 0.85, alpha: 1), roughness: 0.2)])
+        cabin.position = [0, 0.85, 0.15]
+        e.addChild(cabin)
+        // Four wheels.
+        for side: Float in [-1, 1] {
+            for zOff: Float in [-0.65, 0.65] {
+                let wheel = ModelEntity(mesh: .generateCylinder(height: 0.18, radius: 0.3), materials: [dark])
+                wheel.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+                wheel.position = [side * 0.62, 0.3, zOff]
+                e.addChild(wheel)
+            }
+        }
+        // Wind-up key on the back.
+        let keyStem = ModelEntity(mesh: .generateCylinder(height: 0.35, radius: 0.06),
+                                  materials: [metal(UIColor.lightGray)])
+        keyStem.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        keyStem.position = [0, 0.5, 1.1]
+        e.addChild(keyStem)
+        e.addChild(box([0.5, 0.3, 0.05], metal(UIColor.lightGray), at: [0, 0.5, 1.3]))
+        // Headlight eyes.
+        for side: Float in [-1, 1] {
+            e.addChild(sphere(radius: 0.09, glow(UIColor.yellow), at: [side * 0.3, 0.5, -1.0]))
+        }
+        return e
+    }
+
+    /// Queen ant: a towering royal with a golden crown. Slow, massive, and
+    /// she births swarmers as she marches.
+    private static func makeQueen() -> Entity {
+        let ant = makeAnt(scale: 1.9,
+                          bodyColor: UIColor(red: 0.4, green: 0.12, blue: 0.4, alpha: 1),
+                          eyeColor: UIColor.orange)
+        // Crown: a gold ring of tiny spikes on the head.
+        let gold = metal(UIColor(red: 0.95, green: 0.8, blue: 0.25, alpha: 1))
+        let crown = Entity()
+        crown.position = [0, 1.55, -1.48]   // atop the head (head sits at 0.62*s, -0.78*s with s=1.9)
+        let ring = ModelEntity(mesh: .generateCylinder(height: 0.12, radius: 0.4), materials: [gold])
+        crown.addChild(ring)
+        for i in 0..<5 {
+            let angle = Float(i) / 5 * 2 * .pi
+            let spike = ModelEntity(mesh: .generateCone(height: 0.3, radius: 0.08), materials: [gold])
+            spike.position = [cosf(angle) * 0.34, 0.2, sinf(angle) * 0.34]
+            crown.addChild(spike)
+        }
+        ant.addChild(crown)
+        return ant
     }
 
     static func makeProjectile() -> Entity {

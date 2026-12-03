@@ -28,7 +28,7 @@ struct HUDView: View {
         }
         .allowsHitTesting(true)
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            SettingsView(engine: engine)
         }
         .sheet(isPresented: $showCrafting) {
             CraftingView(engine: engine)
@@ -41,27 +41,50 @@ struct HUDView: View {
         }
     }
 
-    /// Top-right cluster: craft, pause, and settings. Craft lives up here so
-    /// it's out of the way of the thumbs on the action pad.
+    /// Top-right cluster: craft, pause, and settings, with a live material
+    /// inventory readout tucked underneath.
     private var topControls: some View {
         VStack {
-            HStack(spacing: 10) {
-                Spacer()
-                roundControl(symbol: "hammer.fill", tint: .orange) {
-                    showCrafting = true
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 10) {
+                    Spacer()
+                    roundControl(symbol: "hammer.fill", tint: .orange) {
+                        showCrafting = true
+                    }
+                    roundControl(symbol: "pause.fill", tint: .white) {
+                        engine.pauseMenuShown = true
+                        engine.setPaused(true)
+                    }
+                    roundControl(symbol: "gearshape.fill", tint: .white) {
+                        showSettings = true
+                    }
                 }
-                roundControl(symbol: "pause.fill", tint: .white) {
-                    engine.pauseMenuShown = true
-                    engine.setPaused(true)
-                }
-                roundControl(symbol: "gearshape.fill", tint: .white) {
-                    showSettings = true
-                }
+                materialsReadout
             }
             .padding(.trailing, 16)
             .padding(.top, 6)
             Spacer()
         }
+    }
+
+    /// Compact material counts (top right, under the control cluster).
+    private var materialsReadout: some View {
+        HStack(spacing: 8) {
+            ForEach(MaterialKind.allCases, id: \.self) { kind in
+                let count = engine.materials[kind, default: 0]
+                HStack(spacing: 2) {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .heavy))
+                }
+                .foregroundStyle(count > 0 ? .white : .white.opacity(0.35))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.black.opacity(0.4), in: Capsule())
+        .allowsHitTesting(false)
     }
 
     private func roundControl(symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -119,6 +142,12 @@ struct HUDView: View {
                 chip {
                     Label("\(engine.scrap)", systemImage: "gearshape.2.fill")
                         .foregroundStyle(.yellow)
+                }
+                if engine.dieRecharge > 0 {
+                    chip {
+                        Label("\(engine.dieRecharge)s", systemImage: "dice.fill")
+                            .foregroundStyle(.purple)
+                    }
                 }
                 Spacer()
                 beaconBar
@@ -194,31 +223,39 @@ struct HUDView: View {
         }
     }
 
+    /// Action cluster positioned by the player's saved layout (Settings →
+    /// Customize Button Layout). The hotbar and item bar ride above the
+    /// attack button wherever it goes.
     private var bottomRightActions: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                VStack(alignment: .trailing, spacing: 14) {
-                    itemsBar
-                    weaponHotbar
-                    HStack(spacing: 16) {
-                        if !engine.arMode {
-                            actionButton(symbol: "arrow.up", label: "JUMP") {
-                                engine.requestJump()
-                            }
-                        }
-                    }
-                    attackButton
+        GeometryReader { geo in
+            let attackCenter = CGPoint(x: geo.size.width * attackPosX,
+                                       y: geo.size.height * attackPosY)
+            let jumpCenter = CGPoint(x: geo.size.width * jumpPosX,
+                                     y: geo.size.height * jumpPosY)
+            attackButton
+                .position(attackCenter)
+            if !engine.arMode {
+                actionButton(symbol: "arrow.up", label: "JUMP") {
+                    engine.requestJump()
                 }
+                .position(jumpCenter)
             }
-            .padding(.trailing, 24)
-            .padding(.bottom, 34)
+            VStack(alignment: .center, spacing: 10) {
+                itemsBar
+                weaponHotbar
+            }
+            .position(x: min(geo.size.width - 30, attackCenter.x),
+                      y: attackCenter.y - 128)
         }
     }
 
+    @AppStorage(GameSettings.attackPosXKey) private var attackPosX = 0.9
+    @AppStorage(GameSettings.attackPosYKey) private var attackPosY = 0.76
+    @AppStorage(GameSettings.jumpPosXKey) private var jumpPosX = 0.76
+    @AppStorage(GameSettings.jumpPosYKey) private var jumpPosY = 0.85
+
     /// Weapon hotbar: tap an icon to equip it directly (replaces the old
-    /// cycle-through SWAP button).
+    /// cycle-through SWAP button). The spray can shows its remaining charges.
     private var weaponHotbar: some View {
         HStack(spacing: 8) {
             ForEach(engine.availableWeapons, id: \.self) { weapon in
@@ -237,16 +274,34 @@ struct HUDView: View {
                                 .stroke(selected ? .white : .white.opacity(0.25),
                                         lineWidth: selected ? 2 : 1)
                         )
+                        .overlay(alignment: .topTrailing) {
+                            if weapon == .sprayGun {
+                                Text("\(engine.stock[.spray, default: 0])")
+                                    .font(.system(size: 10, weight: .heavy))
+                                    .foregroundStyle(.black)
+                                    .padding(3)
+                                    .background(.green, in: Circle())
+                                    .offset(x: 5, y: -5)
+                            } else if engine.weaponLevel(weapon) > 1 {
+                                Text("L\(engine.weaponLevel(weapon))")
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundStyle(.black)
+                                    .padding(3)
+                                    .background(.yellow, in: Circle())
+                                    .offset(x: 5, y: -5)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    /// Crafted consumables, tap to use.
+    /// Crafted consumables, tap to use. The spray lives in the weapon hotbar
+    /// now, so it's excluded here.
     private var itemsBar: some View {
         HStack(spacing: 12) {
-            ForEach(UsableKind.allCases, id: \.self) { kind in
+            ForEach(UsableKind.allCases.filter { $0 != .spray }, id: \.self) { kind in
                 let count = engine.stock[kind, default: 0]
                 if count > 0 {
                     Button {
@@ -269,6 +324,11 @@ struct HUDView: View {
         }
     }
 
+    private var attackLabel: String {
+        if engine.currentWeapon == .sprayGun { return "SPRAY" }
+        return engine.currentWeapon.isRanged ? "FIRE" : "STAB"
+    }
+
     private var attackButton: some View {
         Button {
             engine.requestAttack()
@@ -286,7 +346,7 @@ struct HUDView: View {
                 VStack(spacing: 2) {
                     Image(systemName: engine.currentWeapon.symbol)
                         .font(.title2)
-                    Text(engine.currentWeapon == .slingshot ? "FIRE" : "STAB")
+                    Text(attackLabel)
                         .font(.caption2.weight(.heavy))
                 }
                 .foregroundStyle(.white)
@@ -314,18 +374,44 @@ struct HUDView: View {
                 .padding(20)
                 .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
             } else if let pickupLabel = engine.pickupPrompt {
-                Button {
-                    engine.interactPickup()
-                } label: {
-                    Label(pickupLabel, systemImage: "hand.raised.fill")
-                        .font(.subheadline.weight(.bold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Color.blue.opacity(0.85), in: Capsule())
-                        .overlay(Capsule().stroke(.cyan, lineWidth: 1.5))
-                        .foregroundStyle(.white)
+                VStack(spacing: 8) {
+                    Button {
+                        engine.interactPickup()
+                    } label: {
+                        Label(pickupLabel, systemImage: "hand.raised.fill")
+                            .font(.subheadline.weight(.bold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(Color.blue.opacity(0.85), in: Capsule())
+                            .overlay(Capsule().stroke(.cyan, lineWidth: 1.5))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    // Deployed defenses can also be upgraded with scrap.
+                    if let upgrade = engine.upgradePrompt {
+                        Button {
+                            engine.upgradeAimedDevice()
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "arrow.up.circle.fill")
+                                Text(upgrade.title)
+                                    .font(.subheadline.weight(.bold))
+                                Label("\(upgrade.cost)", systemImage: "gearshape.2.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(upgrade.affordable ? .yellow : .red)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(upgrade.affordable ? Color.orange.opacity(0.9) : Color.black.opacity(0.65),
+                                        in: Capsule())
+                            .overlay(Capsule().stroke(upgrade.affordable ? .yellow : .gray, lineWidth: 1.5))
+                            .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!upgrade.affordable)
+                    }
                 }
-                .buttonStyle(.plain)
                 .offset(y: 72)
             } else if let prompt = engine.convertPrompt {
                 Button {
@@ -508,94 +594,96 @@ struct MenuOverlay: View {
             }
             .padding()
 
-            VStack(spacing: 18) {
-                VStack(spacing: 6) {
-                    Text("TWO INCHES TALL")
-                        .font(.system(size: 40, weight: .black, design: .rounded))
-                        .foregroundStyle(.cyan)
-                    Text("You are 2 inches tall. The desk is the battlefield.")
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(0.9))
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
-                    instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
-                    instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
-                    instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
-                    instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
-                }
-                .font(.subheadline)
-                .foregroundStyle(.white)
-                .padding(18)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-
-                // Level select: built-in arenas plus scanned rooms.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(LevelID.allCases, id: \.self) { level in
-                            levelCard(level)
-                        }
-                        ForEach(savedRooms) { room in
-                            roomCard(room)
-                        }
-                        scanCard
+            // Scrollable so nothing is cut off on smaller screens.
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 18) {
+                    VStack(spacing: 6) {
+                        Text("TWO INCHES TALL")
+                            .font(.system(size: 40, weight: .black, design: .rounded))
+                            .foregroundStyle(.cyan)
+                        Text("You are 2 inches tall. The desk is the battlefield.")
+                            .font(.headline)
+                            .foregroundStyle(.white.opacity(0.9))
                     }
-                    .padding(.horizontal, 4)
-                }
-                .frame(maxWidth: 640)
-
-                // Endless mode: waves never stop and scale up forever.
-                Button {
-                    engine.endlessMode.toggle()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: engine.endlessMode ? "infinity.circle.fill" : "infinity.circle")
-                        Text(engine.endlessMode ? "ENDLESS MODE: ON" : "ENDLESS MODE: OFF")
-                            .font(.subheadline.weight(.heavy))
+                    VStack(alignment: .leading, spacing: 8) {
+                        instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
+                        instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
+                        instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
+                        instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
+                        instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                     }
-                    .foregroundStyle(engine.endlessMode ? .black : .white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(engine.endlessMode ? AnyShapeStyle(.yellow) : AnyShapeStyle(.white.opacity(0.12)),
-                                in: Capsule())
-                }
-                .buttonStyle(.plain)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .padding(18)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
-                Button {
-                    engine.launch(ar: false)
-                } label: {
-                    Text("START · VIRTUAL DESK")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 36)
-                        .padding(.vertical, 14)
-                        .background(.cyan, in: Capsule())
-                }
-                .buttonStyle(.plain)
+                    // Mode select: built-in arenas, endless, and scanned rooms.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(LevelID.allCases, id: \.self) { level in
+                                levelCard(level)
+                            }
+                            endlessCard
+                            ForEach(savedRooms) { room in
+                                roomCard(room)
+                            }
+                            scanCard
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .frame(maxWidth: 640)
 
-                Button {
-                    engine.launch(ar: true)
-                } label: {
-                    Label("PLAY ON YOUR REAL DESK · AR", systemImage: "arkit")
-                        .font(.headline.weight(.black))
-                        .foregroundStyle(arSupported ? .black : .gray)
-                        .padding(.horizontal, 28)
-                        .padding(.vertical, 13)
-                        .background(arSupported ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.15)),
-                                    in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!arSupported)
+                    Button {
+                        engine.launch(ar: false)
+                    } label: {
+                        Text("START · VIRTUAL DESK")
+                            .font(.title3.weight(.black))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 36)
+                            .padding(.vertical, 14)
+                            .background(.cyan, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
 
-                Text(arSupported
-                     ? "AR: ARKit scans for a flat surface and anchors the battlefield to it. Your phone becomes the tiny hero — physically lean down to desk level to fight."
-                     : "AR mode needs a real device with a camera (not the Simulator).")
-                    .font(.caption)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: 420)
+                    if engine.hasSavedRun {
+                        Button {
+                            engine.resumeSavedRun()
+                        } label: {
+                            Label("RESUME SAVED RUN", systemImage: "arrow.clockwise.circle.fill")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 28)
+                                .padding(.vertical, 12)
+                                .background(.green, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        engine.launch(ar: true)
+                    } label: {
+                        Label("PLAY ON YOUR REAL DESK · AR", systemImage: "arkit")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(arSupported ? .black : .gray)
+                            .padding(.horizontal, 28)
+                            .padding(.vertical, 13)
+                            .background(arSupported ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.15)),
+                                        in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!arSupported)
+
+                    Text(arSupported
+                         ? "AR: ARKit scans for a flat surface and anchors the battlefield to it. Your phone becomes the tiny hero — physically lean down to desk level to fight."
+                         : "AR mode needs a real device with a camera (not the Simulator).")
+                        .font(.caption)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(maxWidth: 420)
+                }
+                .padding()
+                .padding(.vertical, 24)
             }
-            .padding()
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -655,6 +743,38 @@ struct MenuOverlay: View {
                 Label("Delete Room", systemImage: "trash")
             }
         }
+    }
+
+    /// Endless mode toggle, presented as a card right beside the levels so it
+    /// reads as part of the mode select. It layers onto whichever arena is
+    /// chosen: waves never stop and keep scaling.
+    private var endlessCard: some View {
+        let on = engine.endlessMode
+        return Button {
+            engine.endlessMode.toggle()
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: on ? "infinity.circle.fill" : "infinity.circle")
+                    .font(.title3)
+                Text("ENDLESS")
+                    .font(.caption.weight(.heavy))
+                Text("Waves never stop")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.65))
+                Text(on ? "ON" : "OFF")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(on ? .yellow : .orange)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 118, height: 96)
+            .background(on ? Color.yellow.opacity(0.25) : Color.white.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(on ? .yellow : .white.opacity(0.2), lineWidth: on ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var scanCard: some View {

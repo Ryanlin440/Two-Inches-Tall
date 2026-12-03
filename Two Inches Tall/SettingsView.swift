@@ -12,22 +12,47 @@ enum GameSettings {
     /// Normalized (0-1) screen position of the fixed joystick.
     static let joystickPosXKey = "joystickPosX"
     static let joystickPosYKey = "joystickPosY"
+    /// Normalized positions of the attack and jump buttons.
+    static let attackPosXKey = "attackPosX"
+    static let attackPosYKey = "attackPosY"
+    static let jumpPosXKey = "jumpPosX"
+    static let jumpPosYKey = "jumpPosY"
     static let walkBobKey = "walkBob"
     static let damageEffectsKey = "damageEffects"
 }
 
 struct SettingsView: View {
+    /// Present when opened from inside a run, enabling mid-run actions
+    /// like saving progress.
+    var engine: GameEngine? = nil
+
     @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
-    @AppStorage(GameSettings.joystickPosXKey) private var joystickPosX = 0.18
-    @AppStorage(GameSettings.joystickPosYKey) private var joystickPosY = 0.62
     @AppStorage(GameSettings.walkBobKey) private var walkBob = true
     @AppStorage(GameSettings.damageEffectsKey) private var damageEffects = true
     @Environment(\.dismiss) private var dismiss
-    @State private var showJoystickEditor = false
+    @State private var showLayoutEditor = false
+    @State private var saved = false
 
     var body: some View {
         NavigationStack {
             Form {
+                if let engine, engine.phase == .playing {
+                    Section {
+                        Button {
+                            engine.saveRun()
+                            saved = true
+                        } label: {
+                            Label(saved ? "Progress Saved ✓" : "Save Progress",
+                                  systemImage: "square.and.arrow.down.fill")
+                        }
+                        .disabled(saved)
+                    } header: {
+                        Text("Progress")
+                    } footer: {
+                        Text("Saves your wave, scrap, materials, and weapons. Resume the run anytime from the main menu — the current wave restarts from its countdown.")
+                    }
+                }
+
                 Section {
                     Picker("Joystick", selection: $joystickFixed) {
                         Text("Free-floating").tag(false)
@@ -37,21 +62,19 @@ struct SettingsView: View {
                 } header: {
                     Text("Movement Controls")
                 } footer: {
-                    Text("Free-floating: the joystick appears wherever your thumb touches on the left half of the screen. Fixed: the joystick stays anchored where you place it below.")
+                    Text("Free-floating: the joystick appears wherever your thumb touches on the left half of the screen. Fixed: the joystick stays anchored where you place it in the layout editor.")
                 }
 
-                if joystickFixed {
-                    Section {
-                        Button {
-                            showJoystickEditor = true
-                        } label: {
-                            Label("Set Position On Screen", systemImage: "hand.draw.fill")
-                        }
-                    } header: {
-                        Text("Fixed Joystick Position")
-                    } footer: {
-                        Text("Opens a full-screen editor so you can drag the joystick to exactly where your thumb rests — at the real size it'll be in the game. It stays on the left half; the right half is reserved for looking around.")
+                Section {
+                    Button {
+                        showLayoutEditor = true
+                    } label: {
+                        Label("Customize Button Layout", systemImage: "hand.draw.fill")
                     }
+                } header: {
+                    Text("Button Layout")
+                } footer: {
+                    Text("Opens a full-screen editor to drag the joystick, attack button, and jump button exactly where your thumbs rest. The weapon hotbar and item bar ride above the attack button.")
                 }
 
                 Section {
@@ -72,18 +95,22 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .fullScreenCover(isPresented: $showJoystickEditor) {
-            JoystickScreenEditor(x: $joystickPosX, y: $joystickPosY)
+        .fullScreenCover(isPresented: $showLayoutEditor) {
+            ControlLayoutEditor()
         }
     }
 }
 
-/// Full-screen editor where the player drags the joystick to exactly where
-/// their thumb rests, seeing it at the real size and position it'll occupy
-/// in-game. Position is stored normalized so it works on any screen.
-private struct JoystickScreenEditor: View {
-    @Binding var x: Double
-    @Binding var y: Double
+/// Full-screen editor where the player drags each control to exactly where
+/// their thumbs rest, seeing them at the real size and position they'll
+/// occupy in-game. Positions are stored normalized so they work on any screen.
+private struct ControlLayoutEditor: View {
+    @AppStorage(GameSettings.joystickPosXKey) private var joyX = 0.18
+    @AppStorage(GameSettings.joystickPosYKey) private var joyY = 0.62
+    @AppStorage(GameSettings.attackPosXKey) private var attackX = 0.9
+    @AppStorage(GameSettings.attackPosYKey) private var attackY = 0.76
+    @AppStorage(GameSettings.jumpPosXKey) private var jumpX = 0.76
+    @AppStorage(GameSettings.jumpPosYKey) private var jumpY = 0.85
     @Environment(\.dismiss) private var dismiss
 
     /// Matches the in-game joystick ring radius so this is truly WYSIWYG.
@@ -94,26 +121,8 @@ private struct JoystickScreenEditor: View {
             ZStack {
                 Color.black.opacity(0.92).ignoresSafeArea()
 
-                // Right half: look area, off-limits to the joystick.
-                Rectangle()
-                    .fill(.white.opacity(0.04))
-                    .frame(width: geo.size.width / 2)
-                    .position(x: geo.size.width * 0.75, y: geo.size.height / 2)
-                    .ignoresSafeArea()
-                Text("LOOK AREA")
-                    .font(.caption.weight(.heavy))
-                    .foregroundStyle(.white.opacity(0.22))
-                    .position(x: geo.size.width * 0.75, y: geo.size.height / 2)
-
-                // Divider between move and look halves.
-                Rectangle()
-                    .fill(.white.opacity(0.12))
-                    .frame(width: 1)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    .ignoresSafeArea()
-
                 VStack {
-                    Text("Drag the joystick to where your thumb rests")
+                    Text("Drag each control to where your thumbs rest")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
@@ -121,21 +130,37 @@ private struct JoystickScreenEditor: View {
                         .background(.black.opacity(0.5), in: Capsule())
                         .padding(.top, 20)
                     Spacer()
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("DONE")
-                            .font(.title3.weight(.black))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 48)
-                            .padding(.vertical, 14)
-                            .background(.cyan, in: Capsule())
+                    HStack(spacing: 14) {
+                        Button {
+                            joyX = 0.18; joyY = 0.62
+                            attackX = 0.9; attackY = 0.76
+                            jumpX = 0.76; jumpY = 0.85
+                        } label: {
+                            Text("RESET")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 28)
+                                .padding(.vertical, 14)
+                                .background(.white.opacity(0.15), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("DONE")
+                                .font(.title3.weight(.black))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 48)
+                                .padding(.vertical, 14)
+                                .background(.cyan, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                     .padding(.bottom, 28)
                 }
 
-                // The joystick at its real size, draggable across the left half.
+                // The joystick at its real size — left half only (the right
+                // half is the look area). Only applies in fixed-joystick mode.
                 ZStack {
                     Circle()
                         .stroke(.white.opacity(0.45), lineWidth: 2)
@@ -143,26 +168,65 @@ private struct JoystickScreenEditor: View {
                     Circle()
                         .fill(.white.opacity(0.45))
                         .frame(width: 44, height: 44)
+                    Text("MOVE")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.black.opacity(0.6))
                 }
-                .position(x: geo.size.width * x, y: geo.size.height * y)
+                .position(x: geo.size.width * joyX, y: geo.size.height * joyY)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            x = min(max(Double(value.location.x / geo.size.width), 0.06), 0.45)
-                            y = min(max(Double(value.location.y / geo.size.height), 0.12), 0.9)
+                            joyX = min(max(Double(value.location.x / geo.size.width), 0.06), 0.45)
+                            joyY = min(max(Double(value.location.y / geo.size.height), 0.12), 0.9)
+                        }
+                )
+
+                // Attack button at its real size.
+                ZStack {
+                    Circle()
+                        .fill(.black.opacity(0.6))
+                        .frame(width: 86, height: 86)
+                    Circle()
+                        .stroke(.orange, lineWidth: 4)
+                        .frame(width: 86, height: 86)
+                    Text("ATTACK")
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(.white)
+                }
+                .position(x: geo.size.width * attackX, y: geo.size.height * attackY)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            attackX = min(max(Double(value.location.x / geo.size.width), 0.5), 0.95)
+                            attackY = min(max(Double(value.location.y / geo.size.height), 0.3), 0.92)
+                        }
+                )
+
+                // Jump button at its real size.
+                ZStack {
+                    Circle()
+                        .fill(.black.opacity(0.6))
+                        .frame(width: 64, height: 64)
+                    Circle()
+                        .stroke(.white.opacity(0.6), lineWidth: 2)
+                        .frame(width: 64, height: 64)
+                    VStack(spacing: 2) {
+                        Image(systemName: "arrow.up")
+                            .font(.headline)
+                        Text("JUMP")
+                            .font(.caption2.weight(.heavy))
+                    }
+                    .foregroundStyle(.white)
+                }
+                .position(x: geo.size.width * jumpX, y: geo.size.height * jumpY)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            jumpX = min(max(Double(value.location.x / geo.size.width), 0.5), 0.95)
+                            jumpY = min(max(Double(value.location.y / geo.size.height), 0.3), 0.92)
                         }
                 )
             }
-            // Let a drag anywhere on the left half reposition the stick too.
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard value.location.x < geo.size.width / 2 else { return }
-                        x = min(max(Double(value.location.x / geo.size.width), 0.06), 0.45)
-                        y = min(max(Double(value.location.y / geo.size.height), 0.12), 0.9)
-                    }
-            )
         }
         .preferredColorScheme(.dark)
     }
