@@ -49,7 +49,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Progress")
                     } footer: {
-                        Text("Saves your wave, scrap, materials, and weapons. Resume the run anytime from the main menu — the current wave restarts from its countdown.")
+                        Text("Saves your wave, scrap, materials, weapons, conversions, and deployed defenses. The game also autosaves after every cleared wave. Resume the run anytime from the main menu — the current wave restarts from its countdown.")
                     }
                 }
 

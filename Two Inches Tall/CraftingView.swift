@@ -3,7 +3,9 @@
 //  Two Inches Tall
 //
 //  Crafting bench sheet: material inventory, recipes, the weapon lab
-//  (scrap upgrades and fusions), and the defense shop.
+//  (scrap upgrades, fusions, and gadgets), and the defense shop.
+//  Every row leads with an icon tile and a category tag so it's clear
+//  at a glance what each item does.
 //
 
 import SwiftUI
@@ -23,6 +25,9 @@ struct CraftingView: View {
                                     .font(.subheadline)
                                 Text("\(engine.materials[kind, default: 0])")
                                     .font(.caption.weight(.bold))
+                                Text(kind.displayName)
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(.secondary)
                             }
                             .foregroundStyle(engine.materials[kind, default: 0] > 0 ? .primary : .tertiary)
                         }
@@ -33,6 +38,9 @@ struct CraftingView: View {
                                 .foregroundStyle(.yellow)
                             Text("\(engine.scrap)")
                                 .font(.caption.weight(.bold))
+                            Text("Scrap")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -51,15 +59,27 @@ struct CraftingView: View {
                     ForEach(engine.availableCombos) { combo in
                         comboRow(combo)
                     }
+                    gadgetRow(title: "Scatter Bands", symbol: "arrow.triangle.branch",
+                              owned: engine.hasScatter, cost: GameEngine.scatterCost,
+                              detail: "Shotgun mod for the slingshot family — every shot splits into a 3-pellet spread.") {
+                        engine.buyScatterBands()
+                    }
+                    gadgetRow(title: "Auto-Basher Drone", symbol: "atom",
+                              owned: engine.hasAutoHitter, cost: GameEngine.autoHitterCost,
+                              detail: "An orbiting drone that automatically bonks the nearest enemy — it keeps fighting while you run, build, and loot.") {
+                        engine.buyAutoHitter()
+                    }
                 } header: {
                     Text("Weapon Lab · scrap")
                 } footer: {
-                    Text("Upgrades add +30% damage per level. Fusions consume both weapons and forge something stronger.")
+                    Text("Upgrades add +30% damage per level. Fusions consume both weapons and forge something stronger. Gadgets are one-time buys that last the whole run.")
                 }
 
                 Section {
                     shopRow(.turret, detail: "A second heat turret, deployed in front of you.")
+                    shopRow(.stapler, detail: "A staple turret that snipes crawlers with staple bolts.")
                     shopRow(.steam, detail: "Another scalding steam zone to slow the horde.")
+                    shopRow(.glue, detail: "A sticky glue trap — enemies wading through nearly stop.")
                     shopRow(.tripwire, detail: "An extra shock tripwire for a new chokepoint.")
                 } header: {
                     Text("Defense Shop · scrap")
@@ -84,8 +104,43 @@ struct CraftingView: View {
         .preferredColorScheme(.dark)
     }
 
+    // MARK: - Shared row pieces
+
+    private func categoryColor(_ category: CraftCategory) -> Color {
+        switch category {
+        case .weapon: return .cyan
+        case .passive: return .green
+        case .tapToUse: return .orange
+        case .placeable: return .purple
+        }
+    }
+
+    /// Icon tile leading each row, tinted by what the item does.
+    private func iconTile(_ symbol: String, tint: Color) -> some View {
+        RoundedRectangle(cornerRadius: 9)
+            .fill(tint.opacity(0.22))
+            .frame(width: 42, height: 42)
+            .overlay(
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(tint)
+            )
+    }
+
+    private func categoryTag(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .heavy))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.18), in: Capsule())
+    }
+
+    // MARK: - Rows
+
     private func recipeRow(_ recipe: Recipe) -> some View {
         let craftable = engine.canCraft(recipe)
+        let tint = categoryColor(recipe.category)
         let owned: Bool
         switch recipe.id {
         case .swatter: owned = engine.hasSwatter || engine.hasElectricSwatter
@@ -95,9 +150,13 @@ struct CraftingView: View {
         default: owned = false
         }
         return HStack(spacing: 12) {
+            iconTile(recipe.symbol, tint: tint)
             VStack(alignment: .leading, spacing: 3) {
-                Text(recipe.name)
-                    .font(.subheadline.weight(.bold))
+                HStack(spacing: 6) {
+                    Text(recipe.name)
+                        .font(.subheadline.weight(.bold))
+                    categoryTag(recipe.category.rawValue, tint: tint)
+                }
                 Text(recipe.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -130,8 +189,7 @@ struct CraftingView: View {
         let level = engine.weaponLevel(weapon)
         let cost = engine.weaponUpgradeCost(weapon)
         return HStack(spacing: 12) {
-            Image(systemName: weapon.symbol)
-                .frame(width: 26)
+            iconTile(weapon.symbol, tint: .cyan)
             VStack(alignment: .leading, spacing: 2) {
                 Text(weapon.displayName)
                     .font(.subheadline.weight(.bold))
@@ -160,9 +218,7 @@ struct CraftingView: View {
 
     private func comboRow(_ combo: GameEngine.WeaponCombo) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: combo.result.symbol)
-                .frame(width: 26)
-                .foregroundStyle(.cyan)
+            iconTile(combo.result.symbol, tint: .cyan)
             VStack(alignment: .leading, spacing: 2) {
                 Text("FUSE → \(combo.result.displayName)")
                     .font(.subheadline.weight(.bold))
@@ -186,9 +242,44 @@ struct CraftingView: View {
         }
     }
 
+    /// One-time scrap purchases (Scatter Bands, Auto-Basher drone).
+    private func gadgetRow(title: String, symbol: String, owned: Bool, cost: Int,
+                           detail: String, buy: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            iconTile(symbol, tint: .green)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.subheadline.weight(.bold))
+                    categoryTag("GADGET", tint: .green)
+                }
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if owned {
+                Text("OWNED")
+                    .font(.caption.weight(.heavy))
+                    .foregroundStyle(.green)
+            } else {
+                Button {
+                    buy()
+                } label: {
+                    Label("\(cost)", systemImage: "gearshape.2.fill")
+                        .font(.caption.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .disabled(engine.scrap < cost)
+            }
+        }
+    }
+
     private func shopRow(_ kind: DefenseDevice.Kind, detail: String) -> some View {
         let price = GameEngine.defensePrice(kind)
         return HStack(spacing: 12) {
+            iconTile(kind.symbol, tint: .orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title)
                     .font(.subheadline.weight(.bold))

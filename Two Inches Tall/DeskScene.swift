@@ -14,24 +14,32 @@ import simd
 
 /// A household object the player can aim at and convert into a defense.
 final class Interactable {
-    enum Kind { case lamp, mug, cable }
+    enum Kind: String { case lamp, mug, cable, stapler, tape }
 
     let kind: Kind
     let title: String
     let cost: Int
     let aimCenter: SIMD3<Float>
     let aimRadius: Float
+    /// Root entity of the original object — removed from view once converted.
+    let entity: Entity?
+    /// Solid footprint of the original object. Dropped from the collision
+    /// world when converted, since the object itself disappears.
+    let colliders: [BoxCollider]
     var converted = false
     /// Floating "convert me" pin hovering over the object.
     var marker: Entity?
     var markerBaseY: Float = 0
 
-    init(kind: Kind, title: String, cost: Int, aimCenter: SIMD3<Float>, aimRadius: Float) {
+    init(kind: Kind, title: String, cost: Int, aimCenter: SIMD3<Float>, aimRadius: Float,
+         entity: Entity? = nil, colliders: [BoxCollider] = []) {
         self.kind = kind
         self.title = title
         self.cost = cost
         self.aimCenter = aimCenter
         self.aimRadius = aimRadius
+        self.entity = entity
+        self.colliders = colliders
     }
 }
 
@@ -137,6 +145,8 @@ enum DeskScene {
         var mugPos: SIMD3<Float>
         var lampBasePos: SIMD3<Float>
         var lampHeadPos: SIMD3<Float>
+        var staplerPos: SIMD3<Float>
+        var tapePos: SIMD3<Float>
         var cablePoints: [SIMD3<Float>]
         var hasKeyboard: Bool
         var keyboardCenter: SIMD3<Float>
@@ -187,6 +197,8 @@ enum DeskScene {
                 mugPos: [halfX * 0.35, 0, halfZ * 0.35],
                 lampBasePos: lampBase,
                 lampHeadPos: lampBase + SIMD3<Float>(-2.5, 10, 1.5),
+                staplerPos: [-halfX * 0.55, 0, -halfZ * 0.2],
+                tapePos: [halfX * 0.2, 0, -halfZ * 0.55],
                 cablePoints: [
                     [-halfX * 0.45, 0, -halfZ + 2],
                     [-halfX * 0.2, 0, -halfZ + 1.6],
@@ -218,6 +230,8 @@ enum DeskScene {
                     mugPos: [8, 0, -4],
                     lampBasePos: [16, 0, -8],
                     lampHeadPos: [13.5, 10, -6.5],
+                    staplerPos: [4, 0, -7],
+                    tapePos: [-8, 0, 2],
                     cablePoints: [[-2, 0, -9.3], [1, 0, -9.7], [4, 0, -10.0], [7, 0, -9.8], [10, 0, -10.2]],
                     hasKeyboard: true,
                     keyboardCenter: [-6, 0.45, 7],
@@ -238,6 +252,8 @@ enum DeskScene {
                     mugPos: [-14, 0, 2],
                     lampBasePos: [20, 0, -3.5],
                     lampHeadPos: [17.5, 10, -2],
+                    staplerPos: [15, 0, 1.5],
+                    tapePos: [-10, 0, 1],
                     cablePoints: [[-22, 0, 4.5], [-18, 0, 5.0], [-14, 0, 5.2], [-10, 0, 4.8]],
                     hasKeyboard: false,
                     keyboardCenter: .zero,
@@ -260,6 +276,8 @@ enum DeskScene {
                     mugPos: [6, 0, 4],
                     lampBasePos: [0, 0, -5],
                     lampHeadPos: [-2, 10, -3.5],
+                    staplerPos: [-5, 0, -2],
+                    tapePos: [5, 0, -4],
                     cablePoints: [[-8, 0, -6], [-4, 0, -6.8], [0, 0, -7.2], [4, 0, -6.8]],
                     hasKeyboard: false,
                     keyboardCenter: .zero,
@@ -351,9 +369,13 @@ enum DeskScene {
         if layout.hasKeyboard {
             buildKeyboard(root, colliders: &colliders)
         }
-        let mugEntity = buildMug(root, colliders: &colliders)
-        let (lampEntity, lampHead, lampBulb) = buildLamp(root, colliders: &colliders)
+        // Convertible objects own their colliders, so the engine can drop a
+        // converted object's footprint along with its model.
+        let (mugEntity, mugColliders) = buildMug(root)
+        let (lampEntity, lampHead, lampBulb, lampColliders) = buildLamp(root)
         let cableEntity = buildCable(root)
+        let (staplerEntity, staplerColliders) = buildStapler(root)
+        let (tapeEntity, tapeColliders) = buildTape(root)
         buildExtraBlocks(root, colliders: &colliders)
         let beaconOrb = buildBeacon(root, colliders: &colliders)
         if includeEnvironment {
@@ -366,15 +388,25 @@ enum DeskScene {
         // Generous aim spheres — converting should feel easy, not precise.
         let interactables = [
             Interactable(kind: .lamp, title: "Desk Lamp → Heat Turret", cost: Config.lampCost,
-                         aimCenter: lampHeadPos, aimRadius: 5),
+                         aimCenter: lampHeadPos, aimRadius: 5,
+                         entity: lampEntity, colliders: lampColliders),
             Interactable(kind: .mug, title: "Coffee Mug → Steam Hazard", cost: Config.mugCost,
-                         aimCenter: mugPos + SIMD3<Float>(0, 1.8, 0), aimRadius: 4.5),
+                         aimCenter: mugPos + SIMD3<Float>(0, 1.8, 0), aimRadius: 4.5,
+                         entity: mugEntity, colliders: mugColliders),
             Interactable(kind: .cable, title: "Charging Cable → Shock Tripwire", cost: Config.cableCost,
-                         aimCenter: (cableA + cableB) / 2 + SIMD3<Float>(0, 0.4, 0), aimRadius: 5),
+                         aimCenter: (cableA + cableB) / 2 + SIMD3<Float>(0, 0.4, 0), aimRadius: 5,
+                         entity: cableEntity),
+            Interactable(kind: .stapler, title: "Stapler → Staple Turret", cost: Config.staplerCost,
+                         aimCenter: layout.staplerPos + SIMD3<Float>(0, 1.2, 0), aimRadius: 4.5,
+                         entity: staplerEntity, colliders: staplerColliders),
+            Interactable(kind: .tape, title: "Tape Dispenser → Glue Trap", cost: Config.tapeCost,
+                         aimCenter: layout.tapePos + SIMD3<Float>(0, 1.4, 0), aimRadius: 4.5,
+                         entity: tapeEntity, colliders: tapeColliders),
         ]
 
         // Floating pins that show players what can be converted.
-        let markerHeights: [Interactable.Kind: Float] = [.lamp: lampHeadPos.y + 4.2, .mug: 6.0, .cable: 3.0]
+        let markerHeights: [Interactable.Kind: Float] = [.lamp: lampHeadPos.y + 4.2, .mug: 6.0,
+                                                         .cable: 3.0, .stapler: 4.5, .tape: 5.0]
         for interactable in interactables {
             let baseY = markerHeights[interactable.kind] ?? 5
             let marker = makeConvertMarker()
@@ -465,7 +497,7 @@ enum DeskScene {
         }
     }
 
-    private static func buildMug(_ root: Entity, colliders: inout [BoxCollider]) -> Entity {
+    private static func buildMug(_ root: Entity) -> (Entity, [BoxCollider]) {
         let mugRoot = Entity()
         let ceramic = matte(UIColor(red: 0.85, green: 0.3, blue: 0.25, alpha: 1), roughness: 0.4)
         mugRoot.addChild(cylinder(height: 3.3, radius: 1.4, ceramic, at: mugPos + SIMD3<Float>(0, 1.65, 0)))
@@ -482,8 +514,7 @@ enum DeskScene {
         mugRoot.addChild(handleParent)
         root.addChild(mugRoot)
 
-        colliders.append(BoxCollider(center: mugPos + SIMD3<Float>(0, 1.65, 0), size: [3.0, 3.3, 3.0]))
-        return mugRoot
+        return (mugRoot, [BoxCollider(center: mugPos + SIMD3<Float>(0, 1.65, 0), size: [3.0, 3.3, 3.0])])
     }
 
     /// Shared book palette, used by the carriable book pickups.
@@ -508,8 +539,9 @@ enum DeskScene {
         return parent
     }
 
-    private static func buildLamp(_ root: Entity, colliders: inout [BoxCollider]) -> (Entity, Entity, ModelEntity) {
+    private static func buildLamp(_ root: Entity) -> (Entity, Entity, ModelEntity, [BoxCollider]) {
         let lampRoot = Entity()
+        var colliders: [BoxCollider] = []
         let bodyMat = metal(UIColor(red: 0.25, green: 0.3, blue: 0.35, alpha: 1))
         // Base (walkable low disc) and pole (solid wall).
         lampRoot.addChild(cylinder(height: 0.5, radius: 2.6, bodyMat, at: lampBasePos + SIMD3<Float>(0, 0.25, 0)))
@@ -536,7 +568,49 @@ enum DeskScene {
         head.addChild(bulb)
         lampRoot.addChild(head)
         root.addChild(lampRoot)
-        return (lampRoot, head, bulb)
+        return (lampRoot, head, bulb, colliders)
+    }
+
+    /// Office stapler: chunky base, metal anvil, and a sprung top arm.
+    /// Convertible into a staple turret.
+    private static func buildStapler(_ root: Entity) -> (Entity, [BoxCollider]) {
+        let staplerRoot = Entity()
+        let pos = layout.staplerPos
+        let dark = matte(UIColor(white: 0.18, alpha: 1), roughness: 0.5)
+        let red = matte(UIColor(red: 0.75, green: 0.15, blue: 0.15, alpha: 1), roughness: 0.4)
+        staplerRoot.addChild(box([4.4, 0.5, 1.5], dark, at: pos + SIMD3<Float>(0, 0.25, 0)))
+        staplerRoot.addChild(box([4.0, 0.3, 1.1], metal(UIColor(white: 0.7, alpha: 1)),
+                                 at: pos + SIMD3<Float>(0, 0.65, 0)))
+        // Top arm hinged at the back, mouth raised.
+        let arm = box([4.4, 0.6, 1.3], red, at: pos + SIMD3<Float>(-0.1, 1.45, 0))
+        arm.orientation = simd_quatf(angle: -0.14, axis: [0, 0, 1])
+        staplerRoot.addChild(arm)
+        root.addChild(staplerRoot)
+        return (staplerRoot, [BoxCollider(center: pos + SIMD3<Float>(0, 0.95, 0), size: [4.6, 1.9, 1.7])])
+    }
+
+    /// Tape dispenser: weighted body with a big tape roll on a spindle.
+    /// Convertible into a sticky glue trap.
+    private static func buildTape(_ root: Entity) -> (Entity, [BoxCollider]) {
+        let tapeRoot = Entity()
+        let pos = layout.tapePos
+        let shell = matte(UIColor(red: 0.2, green: 0.22, blue: 0.28, alpha: 1), roughness: 0.5)
+        tapeRoot.addChild(box([3.0, 0.9, 1.3], shell, at: pos + SIMD3<Float>(0, 0.45, 0)))
+        // Tape roll and hub, axis sideways.
+        let roll = ModelEntity(mesh: .generateCylinder(height: 0.6, radius: 1.1),
+                               materials: [matte(UIColor(white: 0.9, alpha: 1), roughness: 0.3)])
+        roll.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        roll.position = pos + SIMD3<Float>(-0.4, 1.7, 0)
+        tapeRoot.addChild(roll)
+        let hub = ModelEntity(mesh: .generateCylinder(height: 0.62, radius: 0.45), materials: [shell])
+        hub.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        hub.position = roll.position
+        tapeRoot.addChild(hub)
+        // Serrated cutting blade at the nose.
+        tapeRoot.addChild(box([0.5, 0.25, 1.0], metal(UIColor.lightGray),
+                              at: pos + SIMD3<Float>(1.4, 0.95, 0)))
+        root.addChild(tapeRoot)
+        return (tapeRoot, [BoxCollider(center: pos + SIMD3<Float>(0, 1.2, 0), size: [3.2, 2.6, 1.5])])
     }
 
     /// Scanned-furniture stand-ins: plain slabs that read as "your stuff".
@@ -1315,6 +1389,56 @@ enum DeskScene {
         shade.position = [0, 3.2, 0]
         parent.addChild(shade)
         parent.addChild(sphere(radius: 0.4, glow(UIColor.orange), at: [0, 2.8, 0]))
+        return parent
+    }
+
+    /// Portable staple turret scavenged from the stapler: a mini stapler jaw
+    /// angled skyward that spits staple bolts (muzzle at y ≈ 1.3).
+    static func makeStaplerTurret() -> Entity {
+        let parent = Entity()
+        let dark = matte(UIColor(white: 0.18, alpha: 1), roughness: 0.5)
+        let red = matte(UIColor(red: 0.75, green: 0.15, blue: 0.15, alpha: 1), roughness: 0.4)
+        parent.addChild(cylinder(height: 0.3, radius: 0.9, dark, at: [0, 0.15, 0]))
+        parent.addChild(box([2.0, 0.45, 0.8], dark, at: [0, 0.55, 0]))
+        let arm = box([2.0, 0.4, 0.7], red, at: [-0.1, 1.0, 0])
+        arm.orientation = simd_quatf(angle: -0.35, axis: [0, 0, 1])
+        parent.addChild(arm)
+        parent.addChild(sphere(radius: 0.22, glow(UIColor.orange), at: [0.9, 1.3, 0]))
+        return parent
+    }
+
+    /// Translucent sticky glue puddle for the converted tape dispenser. Built
+    /// at the origin; the engine positions it and scales it with upgrades.
+    static func makeGlueZone() -> Entity {
+        let parent = Entity()
+        var mat = UnlitMaterial(color: UIColor(red: 0.95, green: 0.93, blue: 0.7, alpha: 1))
+        mat.blending = .transparent(opacity: .init(floatLiteral: 0.3))
+        let disc = ModelEntity(mesh: .generateCylinder(height: 0.08, radius: Config.glueRadius),
+                               materials: [mat])
+        disc.position = [0, 0.05, 0]
+        parent.addChild(disc)
+        // Sticky blobs so it reads as glue, not water.
+        let blob = matte(UIColor(red: 0.98, green: 0.96, blue: 0.82, alpha: 1), roughness: 0.25)
+        for i in 0..<5 {
+            let angle = Float(i) / 5 * 2 * .pi
+            parent.addChild(sphere(radius: 0.3, blob,
+                                   at: [cosf(angle) * Config.glueRadius * 0.55, 0.15,
+                                        sinf(angle) * Config.glueRadius * 0.55]))
+        }
+        return parent
+    }
+
+    /// Auto-Basher drone: a glowing orb with a stabilizer ring and a tiny
+    /// swatter paddle, orbiting the player and bonking nearby enemies.
+    static func makeAutoDrone() -> Entity {
+        let parent = Entity()
+        parent.addChild(sphere(radius: 0.35, glow(UIColor.cyan), at: .zero))
+        let ring = ModelEntity(mesh: .generateCylinder(height: 0.06, radius: 0.55),
+                               materials: [metal(UIColor(white: 0.7, alpha: 1))])
+        parent.addChild(ring)
+        parent.addChild(box([0.35, 0.06, 0.45],
+                            matte(UIColor(red: 0.85, green: 0.3, blue: 0.3, alpha: 1), roughness: 0.6),
+                            at: [0.6, 0, 0]))
         return parent
     }
 

@@ -99,14 +99,27 @@ final class Projectile {
 /// A converted household defense the player can pick back up and redeploy:
 /// the heat turret, the steam zone, and the shock tripwire.
 final class DefenseDevice {
-    enum Kind {
-        case turret, steam, tripwire
+    enum Kind: String {
+        case turret, steam, tripwire, stapler, glue
 
         var title: String {
             switch self {
             case .turret: return "HEAT TURRET"
             case .steam: return "STEAM ZONE"
             case .tripwire: return "TRIPWIRE"
+            case .stapler: return "STAPLE TURRET"
+            case .glue: return "GLUE TRAP"
+            }
+        }
+
+        /// Icon used on the crafting bench's defense shop.
+        var symbol: String {
+            switch self {
+            case .turret: return "flame.fill"
+            case .steam: return "smoke.fill"
+            case .tripwire: return "bolt.horizontal.fill"
+            case .stapler: return "rectangle.compress.vertical"
+            case .glue: return "circle.dashed"
             }
         }
 
@@ -117,6 +130,8 @@ final class DefenseDevice {
             case .turret: return 0.8
             case .steam: return 0.25
             case .tripwire: return 0.3
+            case .stapler: return 0.6
+            case .glue: return 0.25
             }
         }
     }
@@ -131,6 +146,8 @@ final class DefenseDevice {
     var held = false
     /// Upgrade level, 1...maxLevel. Scrap buys higher levels.
     var level = 1
+    /// Staple-turret fire timer.
+    var nextFireAllowed: Double = 0
     // Turret-only: its beam and spotlight, owned per device so multiple
     // turrets can fire independently.
     var beam: ModelEntity?
@@ -153,8 +170,8 @@ final class DefenseDevice {
     /// Visual scale when deployed, so upgrades read on the battlefield.
     var deployedScale: Float {
         switch kind {
-        case .steam: return reach                      // disc radius must match the hazard radius
-        case .turret: return 1 + 0.07 * Float(level - 1)
+        case .steam, .glue: return reach               // disc radius must match the hazard radius
+        case .turret, .stapler: return 1 + 0.07 * Float(level - 1)
         case .tripwire: return 1                       // endpoints are explicit; don't stretch
         }
     }
@@ -216,10 +233,35 @@ final class GameEngine {
     var hasMagnet = false
     var hasNeedleBlaster = false
     var hasStormSticks = false
+    /// Auto-Basher drone: orbits the player and bonks nearby enemies.
+    var hasAutoHitter = false
+    /// Scatter Bands: slingshot-family weapons fire a 3-pellet spread.
+    var hasScatter = false
     /// Weapons consumed by a fusion — hidden from the hotbar.
     var fusedAway: Set<WeaponType> = []
     /// Scrap-bought weapon upgrade levels (1 = base).
     var weaponLevels: [WeaponType: Int] = [:]
+
+    // MARK: - Ascension (permanent prestige)
+
+    /// Ascending resets the run but permanently boosts every future one.
+    /// Persisted across launches.
+    var ascensionLevel: Int = UserDefaults.standard.integer(forKey: "ascensionLevel")
+    var ascensionDamageMult: Double { 1 + 0.1 * Double(ascensionLevel) }
+    var ascensionBonusScrap: Int { ascensionLevel * 15 }
+    /// Ascending is earned by winning a run, or by surviving deep into one.
+    var canAscend: Bool {
+        phase == .victory || (phase == .defeat && waveNumber >= 5)
+    }
+
+    func ascend() {
+        guard canAscend else { return }
+        ascensionLevel += 1
+        UserDefaults.standard.set(ascensionLevel, forKey: "ascensionLevel")
+        // The old run is over for good — clear its save.
+        UserDefaults.standard.removeObject(forKey: RunSave.defaultsKey)
+        phase = .menu
+    }
 
     /// AR tabletop mode: the arena is anchored to a real desk via ARKit plane
     /// detection and the physical device becomes the player — move the phone
@@ -299,6 +341,9 @@ final class GameEngine {
     @ObservationIgnored private var decoyPos: SIMD3<Float> = .zero
     @ObservationIgnored private var decoyExpiry: Double = 0
     @ObservationIgnored private var traps: [(entity: Entity, pos: SIMD3<Float>, expiry: Double)] = []
+    // Auto-Basher drone internals.
+    @ObservationIgnored private var autoHitterEntity: Entity?
+    @ObservationIgnored private var nextAutoHitAllowed: Double = 0
 
     // Pickups & carrying
     @ObservationIgnored private var carried: PickupObject?
@@ -460,7 +505,7 @@ final class GameEngine {
 
         playerHP = Config.playerMaxHP
         beaconHP = Config.beaconMaxHP
-        scrap = Config.startingScrap
+        scrap = Config.startingScrap + ascensionBonusScrap
         waveNumber = 0
         enemiesRemaining = 0
         currentWeapon = .rapier
@@ -470,6 +515,10 @@ final class GameEngine {
         hasStormSticks = false
         hasCrossbow = false
         hasMagnet = false
+        hasAutoHitter = false
+        hasScatter = false
+        autoHitterEntity = nil
+        nextAutoHitAllowed = 0
         resetPickups(refs)
         resetCrafting(refs)
         showWeaponModel(.rapier, refs: refs)
@@ -550,9 +599,29 @@ final class GameEngine {
         return level < Self.weaponMaxLevel ? 20 + level * 20 : nil
     }
 
-    /// Effective damage: base scaled +30% per upgrade level.
+    /// Effective damage: base scaled +30% per upgrade level, times the
+    /// permanent ascension bonus.
     func weaponDamage(_ type: WeaponType) -> Double {
-        type.damage * (1 + 0.3 * Double(weaponLevel(type) - 1))
+        type.damage * (1 + 0.3 * Double(weaponLevel(type) - 1)) * ascensionDamageMult
+    }
+
+    // MARK: - Scrap gadgets
+
+    static let autoHitterCost = 150
+    static let scatterCost = 80
+
+    func buyAutoHitter() {
+        guard phase == .playing, !hasAutoHitter, scrap >= Self.autoHitterCost else { return }
+        scrap -= Self.autoHitterCost
+        hasAutoHitter = true
+        showMessage("AUTO-BASHER deployed — a loyal drone now bonks anything that gets near you!", duration: 5)
+    }
+
+    func buyScatterBands() {
+        guard phase == .playing, !hasScatter, scrap >= Self.scatterCost else { return }
+        scrap -= Self.scatterCost
+        hasScatter = true
+        showMessage("Scatter Bands fitted — slingshot shots now fire a 3-pellet spread!", duration: 5)
     }
 
     func upgradeWeapon(_ type: WeaponType) {
@@ -574,7 +643,7 @@ final class GameEngine {
         WeaponCombo(result: .needleBlaster, parts: [.rapier, .slingshot], cost: 50,
                     detail: "Stabs up close AND fires a piercing needle with every attack."),
         WeaponCombo(result: .stormSticks, parts: [.dualSticks, .swatter], cost: 60,
-                    detail: "Lightning-fast jabs that stun and chain electricity between enemies."),
+                    detail: "The electric swatter's crashing area slam at full pencil speed — stuns and chains lightning."),
     ]
 
     /// Fusions whose component weapons are currently owned and unfused.
@@ -648,17 +717,26 @@ final class GameEngine {
         switch target.kind {
         case .lamp:
             convertLamp(refs)
-            ghost(refs.lampEntity)
             showMessage("Heat turret built from the lamp — pick it up to redeploy it anywhere!")
         case .mug:
             addSteamDevice(at: refs.mugPos, refs: refs)
-            ghost(refs.mugEntity)
             showMessage("Mug tipped — scalding spill slows and burns crawlers! Pick it up to move it.")
         case .cable:
             addTripwireDevice(from: refs.cableA, to: refs.cableB, refs: refs)
-            ghost(refs.cableEntity)
             showMessage("Cable electrified — tripwire armed! Pick it up to redeploy it.")
+        case .stapler:
+            addStaplerDevice(at: DeskScene.layout.staplerPos, refs: refs)
+            showMessage("Stapler armed — it fires staple bolts at anything that crawls close!")
+        case .tape:
+            addGlueDevice(at: DeskScene.layout.tapePos, refs: refs)
+            showMessage("Tape unspooled into a glue trap — enemies wading through nearly stop!")
         }
+        // The original object is consumed by the conversion: no leftover husk,
+        // and its collision footprint goes with it.
+        if let entity = target.entity {
+            entity.isEnabled = false
+        }
+        rebuildColliders(refs)
         convertPrompt = nil
         aimedInteractable = nil
     }
@@ -709,12 +787,34 @@ final class GameEngine {
         return device
     }
 
+    @discardableResult
+    private func addStaplerDevice(at pos: SIMD3<Float>, refs: SceneRefs) -> DefenseDevice {
+        let turret = DeskScene.makeStaplerTurret()
+        turret.position = pos
+        refs.dynamicRoot.addChild(turret)
+        let device = DefenseDevice(kind: .stapler, entity: turret, pos: pos)
+        defenses.append(device)
+        return device
+    }
+
+    @discardableResult
+    private func addGlueDevice(at pos: SIMD3<Float>, refs: SceneRefs) -> DefenseDevice {
+        let glue = DeskScene.makeGlueZone()
+        glue.position = pos
+        refs.dynamicRoot.addChild(glue)
+        let device = DefenseDevice(kind: .glue, entity: glue, pos: pos)
+        defenses.append(device)
+        return device
+    }
+
     /// Scrap price for an extra defense bought from the crafting bench.
     static func defensePrice(_ kind: DefenseDevice.Kind) -> Int {
         switch kind {
         case .turret: return 70
         case .steam: return 45
         case .tripwire: return 55
+        case .stapler: return 60
+        case .glue: return 40
         }
     }
 
@@ -734,6 +834,10 @@ final class GameEngine {
             let (_, dir) = cameraRay(refs)
             let (a, b) = tripwireEndpoints(around: spot, facing: dir, halfLen: 4)
             addTripwireDevice(from: a, to: b, refs: refs)
+        case .stapler:
+            addStaplerDevice(at: spot, refs: refs)
+        case .glue:
+            addGlueDevice(at: spot, refs: refs)
         }
         showMessage("\(kind.title) deployed in front of you — pick it up to reposition it.")
     }
@@ -773,17 +877,47 @@ final class GameEngine {
         UserDefaults.standard.data(forKey: RunSave.defaultsKey) != nil
     }
 
-    /// Snapshot the current run (stats + inventory; the wave restarts).
+    /// Snapshot the current run (stats, inventory, conversions, and deployed
+    /// defenses; the wave restarts).
     func saveRun() {
-        guard phase == .playing else { return }
+        guard let save = makeSave() else { return }
+        persist(save)
+        showMessage("Progress saved — resume it anytime from the main menu.", duration: 4)
+    }
+
+    /// Silent save after every cleared wave, so progress survives even if the
+    /// player forgets to save manually.
+    private func autosave() {
+        guard let save = makeSave() else { return }
+        persist(save)
+    }
+
+    private func persist(_ save: RunSave) {
+        if let data = try? JSONEncoder().encode(save) {
+            UserDefaults.standard.set(data, forKey: RunSave.defaultsKey)
+        }
+    }
+
+    private func makeSave() -> RunSave? {
+        guard phase == .playing else { return nil }
         var levels: [String: Int] = [:]
         for (weapon, level) in weaponLevels { levels[weapon.rawValue] = level }
-        let save = RunSave(
+        // Saving between waves resumes at the NEXT wave — the cleared one
+        // shouldn't have to be replayed.
+        var resumeWave = max(1, waveNumber)
+        if case .countdown = waveState { resumeWave = waveNumber + 1 }
+        let savedDefenses = defenses.map { device in
+            RunSave.SavedDefense(kind: device.kind.rawValue, level: device.level,
+                                 x: device.pos.x, y: device.pos.y, z: device.pos.z,
+                                 ax: device.endA.x, az: device.endA.z,
+                                 bx: device.endB.x, bz: device.endB.z)
+        }
+        return RunSave(
             levelRaw: level.rawValue,
             roomName: selectedRoom?.name,
             arMode: arMode,
             endless: endlessMode,
-            wave: max(1, waveNumber),
+            wave: resumeWave,
             scrap: scrap,
             playerHP: playerHP,
             beaconHP: beaconHP,
@@ -796,11 +930,11 @@ final class GameEngine {
             hasNeedleBlaster: hasNeedleBlaster,
             hasStormSticks: hasStormSticks,
             dualUnlocked: dualUnlocked,
-            weaponLevels: levels)
-        if let data = try? JSONEncoder().encode(save) {
-            UserDefaults.standard.set(data, forKey: RunSave.defaultsKey)
-            showMessage("Progress saved — resume it anytime from the main menu.", duration: 4)
-        }
+            weaponLevels: levels,
+            hasAutoHitter: hasAutoHitter,
+            hasScatter: hasScatter,
+            converted: refs?.interactables.filter { $0.converted }.map { $0.kind.rawValue } ?? [],
+            defenses: savedDefenses)
     }
 
     /// Launch a run from the saved snapshot.
@@ -846,6 +980,32 @@ final class GameEngine {
         for (key, lvl) in save.weaponLevels {
             if let weapon = WeaponType(rawValue: key) { weaponLevels[weapon] = lvl }
         }
+        hasAutoHitter = save.hasAutoHitter ?? false
+        hasScatter = save.hasScatter ?? false
+        // Re-apply conversions: the originals stay consumed and their
+        // defenses come back exactly where (and how upgraded) they were.
+        for key in save.converted ?? [] {
+            guard let interactable = refs.interactables.first(where: { $0.kind.rawValue == key }) else { continue }
+            interactable.converted = true
+            interactable.entity?.isEnabled = false
+        }
+        for saved in save.defenses ?? [] {
+            guard let kind = DefenseDevice.Kind(rawValue: saved.kind) else { continue }
+            let pos = SIMD3<Float>(saved.x, saved.y, saved.z)
+            let device: DefenseDevice
+            switch kind {
+            case .turret: device = addTurretDevice(at: pos, refs: refs)
+            case .steam: device = addSteamDevice(at: pos, refs: refs)
+            case .stapler: device = addStaplerDevice(at: pos, refs: refs)
+            case .glue: device = addGlueDevice(at: pos, refs: refs)
+            case .tripwire:
+                device = addTripwireDevice(from: [saved.ax, saved.y, saved.az],
+                                           to: [saved.bx, saved.y, saved.bz], refs: refs)
+            }
+            device.level = saved.level
+            device.entity.scale = SIMD3<Float>(repeating: device.deployedScale)
+        }
+        rebuildColliders(refs)
         if let first = availableWeapons.first, fusedAway.contains(currentWeapon) {
             currentWeapon = first
             showWeaponModel(first, refs: refs)
@@ -895,6 +1055,7 @@ final class GameEngine {
         updateEnemies(dt: dt, refs: refs)
         updateCorpses(dt: dt)
         updateCraftingWorld(dt: dt, refs: refs)
+        updateAutoHitter(refs)
         updateTurrets(dt: dt, refs: refs)
         updateWaves(dt: dt, refs: refs)
         updateConvertAim(refs)
@@ -1062,10 +1223,15 @@ final class GameEngine {
 
     // MARK: - Pickups & carrying
 
-    /// Rebuilds the combined collision list (furniture + placed pickups) and
-    /// the minimap footprints.
+    /// Rebuilds the combined collision list (furniture + unconverted
+    /// convertibles + placed pickups) and the minimap footprints. Converted
+    /// objects vanish from the desk, so their footprints are dropped too.
     private func rebuildColliders(_ refs: SceneRefs) {
-        allColliders = refs.colliders + refs.pickups.compactMap { $0.collider }
+        var list = refs.colliders
+        for interactable in refs.interactables where !interactable.converted {
+            list += interactable.colliders
+        }
+        allColliders = list + refs.pickups.compactMap { $0.collider }
         mapObstacles = allColliders.map { box in
             CGRect(x: CGFloat(box.minPt.x), y: CGFloat(box.minPt.z),
                    width: CGFloat(box.maxPt.x - box.minPt.x),
@@ -1380,14 +1546,25 @@ final class GameEngine {
                 if bestPickup == nil || t < bestPickup!.1 { bestPickup = (obj, t) }
             }
         }
-        // Deployed defenses can be grabbed and repositioned too.
+        // Deployed defenses can be grabbed and repositioned too. Generous
+        // aim spheres (and several along a tripwire's length) so the pick-up
+        // and upgrade prompts appear reliably whenever the crosshair is on one.
         var bestDevice: (DefenseDevice, Float)?
         for device in devices where !device.held {
-            guard flatDistance(origin, device.pos) < 14 else { continue }
-            if let t = raySphereDistance(origin: origin, direction: dir,
-                                         center: device.pos + SIMD3<Float>(0, 1.2, 0),
-                                         radius: 3.0), t < 16 {
-                if bestDevice == nil || t < bestDevice!.1 { bestDevice = (device, t) }
+            guard flatDistance(origin, device.pos) < 22 else { continue }
+            let centers: [SIMD3<Float>]
+            if device.kind == .tripwire {
+                centers = [device.endA, (device.endA + device.endB) / 2, device.endB]
+                    .map { $0 + SIMD3<Float>(0, 0.6, 0) }
+            } else {
+                centers = [device.pos + SIMD3<Float>(0, 1.2, 0)]
+            }
+            let radius: Float = (device.kind == .steam || device.kind == .glue) ? 4.0 : 3.5
+            for center in centers {
+                if let t = raySphereDistance(origin: origin, direction: dir,
+                                             center: center, radius: radius), t < 25 {
+                    if bestDevice == nil || t < bestDevice!.1 { bestDevice = (device, t) }
+                }
             }
         }
         if let (device, deviceT) = bestDevice,
@@ -1498,17 +1675,25 @@ final class GameEngine {
                       closeRange: 1.8, range: 3.9, minDot: 0.3,
                       damage: power, knock: 3)
         case .stormSticks:
-            // Fused jabs: every hit stuns briefly and arcs lightning to the
-            // victim's nearest neighbor.
+            // Fusion: the electric swatter's wide crashing arc at full pencil
+            // speed. Every swing slams the whole area, stuns, and arcs
+            // lightning onward from the first victim.
+            spawnSwatShock(electric: true, refs: refs, origin: origin, direction: direction)
+            var stormVictims: [EnemyUnit] = []
             for unit in enemies where !unit.dead {
                 let to = unit.center - origin
                 let dist = simd_length(to)
-                if dist < 1.8 || (dist < 4.2 && simd_dot(to / dist, direction) > 0.3) {
-                    unit.knockback += direction * 3
-                    unit.stunnedUntil = time + 0.5
-                    damage(unit, power, impulseFrom: origin)
-                    chainLightning(from: unit, damage: 22, stun: 0.6)
+                if dist < 2.2 || (dist < 5.2 && simd_dot(to / dist, direction) > 0.1) {
+                    stormVictims.append(unit)
                 }
+            }
+            for unit in stormVictims {
+                unit.knockback += direction * 7
+                unit.stunnedUntil = time + 0.5
+                damage(unit, power, impulseFrom: origin)
+            }
+            if let first = stormVictims.first {
+                chainLightning(from: first, damage: 18, stun: 0.5)
             }
         case .swatter, .electricSwatter:
             // Huge sweeping arc with brutal knockback. The electric variant
@@ -1530,8 +1715,8 @@ final class GameEngine {
                 if electric { chainLightning(from: unit, damage: 30, stun: 0.8) }
             }
         case .slingshot:
-            launchProjectile(origin: origin, direction: direction, refs: refs,
-                             speed: 42, damage: power, pierce: 0)
+            launchPellets(origin: origin, direction: direction, refs: refs,
+                          speed: 42, damage: power, pierce: 0)
         case .crossbow:
             // Staple bolt: slower cadence, flies flat and fast, and punches
             // through up to three extra enemies.
@@ -1542,8 +1727,8 @@ final class GameEngine {
             meleeCone(origin: origin, direction: direction,
                       closeRange: 2.0, range: 4.5, minDot: 0.25,
                       damage: power, knock: 5)
-            launchProjectile(origin: origin, direction: direction, refs: refs,
-                             speed: 48, damage: power * 0.8, pierce: 2)
+            launchPellets(origin: origin, direction: direction, refs: refs,
+                          speed: 48, damage: power * 0.8, pierce: 2)
         case .sprayGun:
             fireSpray(refs: refs, origin: origin, direction: direction, damage: power)
         }
@@ -1573,15 +1758,33 @@ final class GameEngine {
         damage(chained, amount, impulseFrom: unit.center)
     }
 
+    /// Slingshot-family shot: one pellet normally, a 3-pellet shotgun spread
+    /// with Scatter Bands. Side pellets skip aim assist so they actually fan
+    /// out instead of converging on one target.
+    private func launchPellets(origin: SIMD3<Float>, direction: SIMD3<Float>,
+                               refs: SceneRefs, speed: Float,
+                               damage amount: Double, pierce: Int) {
+        launchProjectile(origin: origin, direction: direction, refs: refs,
+                         speed: speed, damage: amount, pierce: pierce)
+        guard hasScatter else { return }
+        for angle: Float in [-0.14, 0.14] {
+            let spread = simd_quatf(angle: angle, axis: [0, 1, 0]).act(direction)
+            launchProjectile(origin: origin, direction: spread, refs: refs,
+                             speed: speed, damage: amount * 0.6, pierce: pierce,
+                             assist: false)
+        }
+    }
+
     /// Fires a pellet/bolt with slingshot-style aim assist.
     private func launchProjectile(origin: SIMD3<Float>, direction: SIMD3<Float>,
                                   refs: SceneRefs, speed: Float,
-                                  damage amount: Double, pierce: Int) {
+                                  damage amount: Double, pierce: Int,
+                                  assist: Bool = true) {
         // Aim assist: if an enemy is within ~8 degrees of the crosshair,
         // snap the shot onto it.
         var aimDir = direction
         var bestDot = cosf(8 * .pi / 180)
-        for unit in enemies where !unit.dead {
+        for unit in enemies where assist && !unit.dead {
             let to = unit.center - origin
             let dist = simd_length(to)
             guard dist > 1 else { continue }
@@ -1786,12 +1989,19 @@ final class GameEngine {
         unit.chewing = false
 
         // Hazard: steam zones slow and scald ground units.
-        var slowed = false
+        var slowFactor: Float = 1
         for steam in defenses where steam.kind == .steam && !steam.held {
             if flatDistance(unit.pos, steam.pos) < Config.mugRadius * steam.reach {
-                slowed = true
+                slowFactor = min(slowFactor, Config.mugSlowFactor)
                 damage(unit, Config.mugDPS * steam.power * Double(dt))
                 if unit.dead { return }
+            }
+        }
+
+        // Hazard: glue traps all but stop anything wading through.
+        for glue in defenses where glue.kind == .glue && !glue.held {
+            if flatDistance(unit.pos, glue.pos) < Config.glueRadius * glue.reach {
+                slowFactor = min(slowFactor, Config.glueSlowFactor)
             }
         }
 
@@ -1831,7 +2041,7 @@ final class GameEngine {
                 let flat = SIMD3<Float>(target.x - unit.pos.x, 0, target.z - unit.pos.z)
                 let dist = simd_length(flat)
                 let dir = dist > 0.01 ? flat / dist : SIMD3<Float>(0, 0, 1)
-                let speed = unit.speed * (slowed ? Config.mugSlowFactor : 1)
+                let speed = unit.speed * slowFactor
                 let step = dir * speed * dt
 
                 let radius = unit.kind.radius
@@ -2056,6 +2266,62 @@ final class GameEngine {
                 beam.isEnabled = false
             }
         }
+
+        // Staple turrets: slower, chunkier — they spit staple bolts.
+        for stapler in defenses where stapler.kind == .stapler && !stapler.held {
+            guard time >= stapler.nextFireAllowed else { continue }
+            let muzzle = stapler.pos + SIMD3<Float>(0, 1.3, 0)
+            guard let target = nearestEnemy(to: muzzle,
+                                            maxDist: Config.staplerRange * stapler.reach) else { continue }
+            stapler.nextFireAllowed = time + Config.staplerInterval
+            let dir = simd_normalize(target.center - muzzle)
+            stapler.entity.orientation = simd_quatf(angle: atan2f(dir.x, dir.z) - .pi / 2,
+                                                    axis: [0, 1, 0])
+            let bolt = DeskScene.makeProjectile()
+            bolt.position = muzzle + dir * 0.6
+            refs.dynamicRoot.addChild(bolt)
+            projectiles.append(Projectile(entity: bolt, velocity: dir * 38, life: 2,
+                                          damage: Config.staplerDamage * stapler.power,
+                                          pierce: 0))
+        }
+    }
+
+    // MARK: - Auto-Basher drone
+
+    /// The bought drone orbits the player and automatically bonks the nearest
+    /// enemy in reach.
+    private func updateAutoHitter(_ refs: SceneRefs) {
+        guard hasAutoHitter else { return }
+        if autoHitterEntity == nil || autoHitterEntity?.parent == nil {
+            let drone = DeskScene.makeAutoDrone()
+            refs.dynamicRoot.addChild(drone)
+            autoHitterEntity = drone
+        }
+        guard let drone = autoHitterEntity else { return }
+        let angle = Float(time) * 1.8
+        drone.position = playerPos + SIMD3<Float>(cosf(angle) * 2.2,
+                                                  2.0 + sinf(Float(time) * 3) * 0.25,
+                                                  sinf(angle) * 2.2)
+        drone.orientation = simd_quatf(angle: -angle, axis: [0, 1, 0])
+        if time >= nextAutoHitAllowed,
+           let target = nearestEnemy(to: playerPos + SIMD3<Float>(0, 0.9, 0), maxDist: 8) {
+            nextAutoHitAllowed = time + 0.8
+            spawnZap(from: drone.position, to: target.center, refs: refs)
+            damage(target, 24 * ascensionDamageMult, impulseFrom: drone.position)
+        }
+    }
+
+    /// Brief glowing bolt between two points (the drone's bonk).
+    private func spawnZap(from a: SIMD3<Float>, to b: SIMD3<Float>, refs: SceneRefs) {
+        let d = b - a
+        let len = max(0.1, simd_length(d))
+        let bolt = ModelEntity(mesh: .generateCylinder(height: 1, radius: 0.06),
+                               materials: [DeskScene.glow(UIColor.cyan)])
+        bolt.position = (a + b) / 2
+        bolt.orientation = simd_quatf(from: [0, 1, 0], to: d / len)
+        bolt.scale = [1, len, 1]
+        refs.dynamicRoot.addChild(bolt)
+        timedFX.append((bolt, time + 0.12))
     }
 
     private func convertLamp(_ refs: SceneRefs) {
@@ -2074,24 +2340,10 @@ final class GameEngine {
         addTurretDevice(at: spot, refs: refs)
     }
 
-    /// Makes a converted original object translucent, so the leftover mug /
-    /// lamp / cable reads as "already repurposed" once its defense is carried
-    /// off, rather than appearing as a solid duplicate.
-    private func ghost(_ entity: Entity) {
-        entity.components.set(OpacityComponent(opacity: 0.22))
-    }
-
-    private func unghost(_ entity: Entity) {
-        entity.components.remove(OpacityComponent.self)
-    }
-
     private func revertConversions(_ refs: SceneRefs) {
         if !originalBulbMaterials.isEmpty {
             refs.lampBulb.model?.materials = originalBulbMaterials
         }
-        unghost(refs.mugEntity)
-        unghost(refs.lampEntity)
-        unghost(refs.cableEntity)
         // Carried devices live on the carry mount, not dynamicRoot, so
         // detach every device entity explicitly.
         for device in defenses {
@@ -2104,8 +2356,10 @@ final class GameEngine {
         aimedDevice = nil
         upgradePrompt = nil
         removePlacementGhost()
+        // Bring the consumed originals back for the fresh run.
         for interactable in refs.interactables {
             interactable.converted = false
+            interactable.entity?.isEnabled = true
         }
     }
 
@@ -2145,10 +2399,13 @@ final class GameEngine {
                     phase = .victory
                     message = nil
                     countdown = nil
+                    // The run is complete — its save would only replay it.
+                    UserDefaults.standard.removeObject(forKey: RunSave.defaultsKey)
                 } else {
-                    showMessage("Wave \(waveNumber) cleared! +\(Config.waveClearBonus) scrap. Convert more defenses!", duration: 5)
+                    showMessage("Wave \(waveNumber) cleared! +\(Config.waveClearBonus) scrap · progress autosaved.", duration: 5)
                     scatterWaveLoot(refs)
                     waveState = .countdown(8)
+                    autosave()
                 }
             }
         }

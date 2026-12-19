@@ -604,12 +604,21 @@ struct MenuOverlay: View {
                         Text("You are 2 inches tall. The desk is the battlefield.")
                             .font(.headline)
                             .foregroundStyle(.white.opacity(0.9))
+                        if engine.ascensionLevel > 0 {
+                            Label("ASCENSION \(engine.ascensionLevel) · +\(engine.ascensionLevel * 10)% damage · +\(engine.ascensionBonusScrap) starting scrap",
+                                  systemImage: "sparkles")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(.yellow)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.yellow.opacity(0.15), in: Capsule())
+                        }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
                         instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
                         instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
-                        instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn the lamp, mug, and cable into defenses")
+                        instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn desk clutter — lamp, mug, cable, stapler, tape — into defenses")
                         instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                     }
                     .font(.subheadline)
@@ -866,6 +875,26 @@ struct EndOverlay: View {
                     statChip("flag.fill", "Wave \(engine.waveNumber)")
                     statChip("gearshape.2.fill", "\(engine.scrap) scrap")
                     statChip("house.fill", "\(Int(engine.beaconHP))% beacon")
+                }
+                if engine.canAscend {
+                    VStack(spacing: 6) {
+                        Button {
+                            engine.ascend()
+                        } label: {
+                            Label("ASCEND → LEVEL \(engine.ascensionLevel + 1)", systemImage: "sparkles")
+                                .font(.title3.weight(.black))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 32)
+                                .padding(.vertical, 13)
+                                .background(.yellow, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Text("Start over, permanently stronger: +10% damage and +15 starting scrap on every future run.")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 340)
+                    }
                 }
                 HStack(spacing: 14) {
                     Button {

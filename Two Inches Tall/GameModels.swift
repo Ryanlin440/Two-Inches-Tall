@@ -56,6 +56,13 @@ enum Config {
     static let cableDamage: Double = 40
     static let cableStun: Double = 1.2
     static let cableRearmTime: Double = 2.0
+    static let staplerCost = 50
+    static let staplerRange: Float = 16
+    static let staplerDamage: Double = 26
+    static let staplerInterval: Double = 1.1
+    static let tapeCost = 35
+    static let glueRadius: Float = 6
+    static let glueSlowFactor: Float = 0.25
 }
 
 enum WeaponType: String, CaseIterable, Codable {
@@ -107,7 +114,7 @@ enum WeaponType: String, CaseIterable, Codable {
         case .crossbow: return 1.1
         case .sprayGun: return 0.8
         case .needleBlaster: return 0.5
-        case .stormSticks: return 0.2
+        case .stormSticks: return 0.18
         }
     }
 
@@ -372,6 +379,14 @@ enum CraftableID: String, CaseIterable, Hashable {
     case trap
 }
 
+/// Short "what it does" tag shown on each crafting-bench row.
+enum CraftCategory: String {
+    case weapon = "WEAPON"
+    case passive = "PASSIVE"
+    case tapToUse = "TAP TO USE"
+    case placeable = "PLACEABLE"
+}
+
 struct Recipe {
     let id: CraftableID
     let name: String
@@ -379,6 +394,29 @@ struct Recipe {
     let costs: [MaterialKind: Int]
     /// Charges granted per craft for usables (0 for weapons).
     let uses: Int
+
+    /// Icon shown on the crafting bench.
+    var symbol: String {
+        switch id {
+        case .swatter: return "circle.grid.3x3.fill"
+        case .electricSwatter: return "bolt.circle.fill"
+        case .crossbow: return "arrow.up.forward"
+        case .magnet: return "arrow.triangle.merge"
+        case .spray: return "aqi.medium"
+        case .shoe: return "shoe.fill"
+        case .decoy: return "lightbulb.max.fill"
+        case .trap: return "xmark.octagon.fill"
+        }
+    }
+
+    var category: CraftCategory {
+        switch id {
+        case .swatter, .electricSwatter, .crossbow, .spray: return .weapon
+        case .magnet: return .passive
+        case .shoe: return .tapToUse
+        case .decoy, .trap: return .placeable
+        }
+    }
 
     static let all: [Recipe] = [
         Recipe(id: .swatter, name: "Fly Swatter",
@@ -410,10 +448,26 @@ struct Recipe {
 
 // MARK: - Saved run
 
-/// Mid-run progress snapshot, saved from the settings menu and resumable from
-/// the main menu. Captures stats and inventory; the wave restarts from its
-/// countdown (placed defenses and live enemies are not preserved).
+/// Mid-run progress snapshot, saved manually from settings and autosaved
+/// after every cleared wave. Captures stats, inventory, converted objects,
+/// and deployed defenses; the wave restarts from its countdown (live enemies
+/// are not preserved).
 struct RunSave: Codable {
+    /// A deployed defense device, so redeployments and upgrades survive a
+    /// save/resume cycle.
+    struct SavedDefense: Codable {
+        var kind: String
+        var level: Int
+        var x: Float
+        var y: Float
+        var z: Float
+        // Tripwire endpoints (XZ; y matches the device position).
+        var ax: Float
+        var az: Float
+        var bx: Float
+        var bz: Float
+    }
+
     var levelRaw: String
     var roomName: String?
     var arMode: Bool
@@ -432,6 +486,11 @@ struct RunSave: Codable {
     var hasStormSticks: Bool
     var dualUnlocked: Bool
     var weaponLevels: [String: Int]
+    // Added after launch — optional so pre-update saves still decode.
+    var hasAutoHitter: Bool?
+    var hasScatter: Bool?
+    var converted: [String]?
+    var defenses: [SavedDefense]?
 
     static let defaultsKey = "savedRun"
 }
