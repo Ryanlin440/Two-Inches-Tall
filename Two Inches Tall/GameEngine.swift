@@ -29,8 +29,13 @@ final class EnemyUnit {
     var knockback: SIMD3<Float> = .zero
     var stunnedUntil: Double = 0
     var nextZapAllowed: Double = 0
-    /// Queens birth a swarmer when this timer elapses.
+    /// Queens birth a swarmer when this timer elapses (spiders reuse it for
+    /// their web shot).
     var nextBirthAllowed: Double = 0
+    /// Worms only: true while dug into the desk — untargetable and unhittable.
+    var burrowed = false
+    /// Worms only: when to next dive or surface.
+    var nextBurrowToggle: Double = 0
     var bobPhase: Float
     var dead = false
     var healthBar: Entity?
@@ -237,6 +242,9 @@ final class GameEngine {
     var hasAutoHitter = false
     /// Scatter Bands: slingshot-family weapons fire a 3-pellet spread.
     var hasScatter = false
+    var hasNeedleBallista = false
+    /// Ascension Shards forged this run — each cuts the bench Ascend price.
+    var ascensionShards = 0
     /// Weapons consumed by a fusion — hidden from the hotbar.
     var fusedAway: Set<WeaponType> = []
     /// Scrap-bought weapon upgrade levels (1 = base).
@@ -249,17 +257,34 @@ final class GameEngine {
     var ascensionLevel: Int = UserDefaults.standard.integer(forKey: "ascensionLevel")
     var ascensionDamageMult: Double { 1 + 0.1 * Double(ascensionLevel) }
     var ascensionBonusScrap: Int { ascensionLevel * 15 }
-    /// Ascending is earned by winning a run, or by surviving deep into one.
-    var canAscend: Bool {
-        phase == .victory || (phase == .defeat && waveNumber >= 5)
+    /// Free ascend is a victory reward only — never after the beacon falls.
+    var canAscend: Bool { phase == .victory }
+
+    /// Scrap price to ascend from the crafting bench mid-run. Steep, climbing
+    /// with each level, and discounted by Ascension Shards forged this run.
+    var ascensionPrice: Int {
+        max(150, 400 + 50 * ascensionLevel - 75 * ascensionShards)
     }
 
     func ascend() {
         guard canAscend else { return }
+        performAscension()
+    }
+
+    /// Mid-run ascension bought at the crafting bench.
+    func buyAscension() {
+        guard phase == .playing, scrap >= ascensionPrice else { return }
+        scrap -= ascensionPrice
+        performAscension()
+    }
+
+    private func performAscension() {
         ascensionLevel += 1
         UserDefaults.standard.set(ascensionLevel, forKey: "ascensionLevel")
         // The old run is over for good — clear its save.
         UserDefaults.standard.removeObject(forKey: RunSave.defaultsKey)
+        paused = false
+        pauseMenuShown = false
         phase = .menu
     }
 
@@ -344,6 +369,8 @@ final class GameEngine {
     // Auto-Basher drone internals.
     @ObservationIgnored private var autoHitterEntity: Entity?
     @ObservationIgnored private var nextAutoHitAllowed: Double = 0
+    /// Spider web: while set, the player moves at a crawl.
+    @ObservationIgnored private var webbedUntil: Double = 0
 
     // Pickups & carrying
     @ObservationIgnored private var carried: PickupObject?
@@ -517,8 +544,11 @@ final class GameEngine {
         hasMagnet = false
         hasAutoHitter = false
         hasScatter = false
+        hasNeedleBallista = false
+        ascensionShards = 0
         autoHitterEntity = nil
         nextAutoHitAllowed = 0
+        webbedUntil = 0
         resetPickups(refs)
         resetCrafting(refs)
         showWeaponModel(.rapier, refs: refs)
@@ -544,7 +574,8 @@ final class GameEngine {
         }
     }
 
-    /// Weapons currently available to equip, in hotbar order.
+    /// Weapons currently available to equip, in hotbar order. Fused-away
+    /// weapons (including fused fusions) are filtered at the end.
     var availableWeapons: [WeaponType] {
         var list: [WeaponType] = [.rapier, .slingshot]
         if dualUnlocked { list.append(.dualSticks) }
@@ -555,9 +586,10 @@ final class GameEngine {
         }
         if hasCrossbow { list.append(.crossbow) }
         if stock[.spray, default: 0] > 0 { list.append(.sprayGun) }
-        list.removeAll { fusedAway.contains($0) }
         if hasNeedleBlaster { list.append(.needleBlaster) }
         if hasStormSticks { list.append(.stormSticks) }
+        if hasNeedleBallista { list.append(.needleBallista) }
+        list.removeAll { fusedAway.contains($0) }
         return list
     }
 
@@ -644,6 +676,8 @@ final class GameEngine {
                     detail: "Stabs up close AND fires a piercing needle with every attack."),
         WeaponCombo(result: .stormSticks, parts: [.dualSticks, .swatter], cost: 60,
                     detail: "The electric swatter's crashing area slam at full pencil speed — stuns and chains lightning."),
+        WeaponCombo(result: .needleBallista, parts: [.crossbow, .needleBlaster], cost: 90,
+                    detail: "A desk-scale siege weapon: stabs up close and fires massive needles that skewer whole columns."),
     ]
 
     /// Fusions whose component weapons are currently owned and unfused.
@@ -655,6 +689,8 @@ final class GameEngine {
             case .stormSticks:
                 return !hasStormSticks && dualUnlocked && (hasSwatter || hasElectricSwatter)
                     && !fusedAway.contains(.dualSticks)
+            case .needleBallista:
+                return !hasNeedleBallista && hasCrossbow && hasNeedleBlaster
             default:
                 return false
             }
@@ -672,6 +708,9 @@ final class GameEngine {
         case .stormSticks:
             fusedAway.formUnion([.dualSticks, .swatter, .electricSwatter])
             hasStormSticks = true
+        case .needleBallista:
+            fusedAway.formUnion([.crossbow, .needleBlaster])
+            hasNeedleBallista = true
         default:
             return
         }
@@ -934,7 +973,9 @@ final class GameEngine {
             hasAutoHitter: hasAutoHitter,
             hasScatter: hasScatter,
             converted: refs?.interactables.filter { $0.converted }.map { $0.kind.rawValue } ?? [],
-            defenses: savedDefenses)
+            defenses: savedDefenses,
+            hasNeedleBallista: hasNeedleBallista,
+            ascensionShards: ascensionShards)
     }
 
     /// Launch a run from the saved snapshot.
@@ -964,8 +1005,11 @@ final class GameEngine {
         hasMagnet = save.hasMagnet
         hasNeedleBlaster = save.hasNeedleBlaster
         hasStormSticks = save.hasStormSticks
+        hasNeedleBallista = save.hasNeedleBallista ?? false
+        ascensionShards = save.ascensionShards ?? 0
         if save.hasNeedleBlaster { fusedAway.formUnion([.rapier, .slingshot]) }
         if save.hasStormSticks { fusedAway.formUnion([.dualSticks, .swatter, .electricSwatter]) }
+        if hasNeedleBallista { fusedAway.formUnion([.crossbow, .needleBlaster]) }
         if save.dualUnlocked {
             dualUnlocked = true
             stickCount = 2
@@ -1120,7 +1164,9 @@ final class GameEngine {
 
         let forward = SIMD3<Float>(-sinf(yaw), 0, -cosf(yaw))
         let right = SIMD3<Float>(cosf(yaw), 0, -sinf(yaw))
-        let speed: Float = sprinting ? Config.sprintSpeed : Config.walkSpeed
+        var speed: Float = sprinting ? Config.sprintSpeed : Config.walkSpeed
+        // Spider web: wading through silk is slow going.
+        if time < webbedUntil { speed *= 0.45 }
         let delta = (forward * input.y + right * input.x) * speed * dt
         let climb: Float = onGround ? Config.stepHeight : 0.2
 
@@ -1623,6 +1669,7 @@ final class GameEngine {
         refs.extraWeapons[.needleBlaster]?.position.z = -0.55 - swing * 0.6   // stab + shot
         refs.extraWeapons[.stormSticks]?.position.z = -0.5 - swing * 0.5      // quick jabs
         refs.extraWeapons[.crossbow]?.position.z = -0.6 + swing * 0.3         // recoil back
+        refs.extraWeapons[.needleBallista]?.position.z = -0.6 + swing * 0.35  // heavy recoil
         if let sprayCan = refs.extraWeapons[.sprayGun] {
             sprayCan.position.z = -0.55 + swing * 0.1
             // Squeeze tilt while spraying.
@@ -1729,6 +1776,13 @@ final class GameEngine {
                       damage: power, knock: 5)
             launchPellets(origin: origin, direction: direction, refs: refs,
                           speed: 48, damage: power * 0.8, pierce: 2)
+        case .needleBallista:
+            // Fusion: a stab AND a massive skewering needle every attack.
+            meleeCone(origin: origin, direction: direction,
+                      closeRange: 2.0, range: 4.5, minDot: 0.25,
+                      damage: power, knock: 6)
+            launchPellets(origin: origin, direction: direction, refs: refs,
+                          speed: 60, damage: power, pierce: 4)
         case .sprayGun:
             fireSpray(refs: refs, origin: origin, direction: direction, damage: power)
         }
@@ -1784,7 +1838,7 @@ final class GameEngine {
         // snap the shot onto it.
         var aimDir = direction
         var bestDot = cosf(8 * .pi / 180)
-        for unit in enemies where assist && !unit.dead {
+        for unit in enemies where assist && !unit.dead && !isUntouchable(unit) {
             let to = unit.center - origin
             let dist = simd_length(to)
             guard dist > 1 else { continue }
@@ -1838,7 +1892,8 @@ final class GameEngine {
             var remove = proj.life <= 0 || pos.y < -40
             if !remove {
                 // Hit an enemy? Piercing bolts pass through and keep going.
-                for unit in enemies where !unit.dead {
+                // Burrowed worms are safely underground — bolts fly over.
+                for unit in enemies where !unit.dead && !isUntouchable(unit) {
                     let unitID = ObjectIdentifier(unit)
                     guard !proj.hitUnits.contains(unitID) else { continue }
                     if simd_distance(pos, unit.center) < unit.kind.radius + 0.9 {
@@ -1881,6 +1936,7 @@ final class GameEngine {
 
         let camPos = cameraRay(refs).origin
         for unit in enemies where !unit.dead {
+            updateBurrowing(unit, refs: refs)
             switch unit.kind {
             case .wasp:
                 updateWasp(unit, dt: dt, refs: refs, playerCenter: playerCenter)
@@ -1898,7 +1954,24 @@ final class GameEngine {
                     showMessage("The queen births another swarmer!", duration: 2)
                 }
             }
-            unit.entity.position = unit.pos
+            // Spiders fling webbing at the player every few seconds.
+            if unit.kind == .spider, time >= unit.nextBirthAllowed {
+                unit.nextBirthAllowed = time + 7
+                if flatDistance(unit.pos, playerPos) < 16 {
+                    webbedUntil = time + 2.5
+                    spawnZap(from: unit.center, to: playerPos + SIMD3<Float>(0, 0.9, 0),
+                             refs: refs, color: UIColor.white)
+                    showMessage("The spider webs you — movement slowed!", duration: 2.5)
+                }
+            }
+            // Worms sink below the surface while burrowed, leaving only a
+            // squashed mound you can't hit.
+            if unit.kind == .worm {
+                unit.entity.position = unit.pos + SIMD3<Float>(0, unit.burrowed ? -0.55 : 0, 0)
+                unit.entity.scale = unit.burrowed ? [1, 0.25, 1] : .one
+            } else {
+                unit.entity.position = unit.pos
+            }
             updateMandibles(unit)
             updateHealthBar(unit, camPos: camPos)
         }
@@ -1908,6 +1981,31 @@ final class GameEngine {
             enemies.removeAll { $0.dead }
         }
         syncEnemiesRemaining()
+    }
+
+    /// Worms alternate between the surface and digging into the desk. While
+    /// burrowed they're untargetable, move faster, and can't be hurt — they
+    /// pop back up when their timer flips or when they reach the beacon.
+    private func updateBurrowing(_ unit: EnemyUnit, refs: SceneRefs) {
+        guard unit.kind == .worm else { return }
+        if unit.nextBurrowToggle == 0 {
+            unit.nextBurrowToggle = time + Double.random(in: 2...4)
+        }
+        if time >= unit.nextBurrowToggle {
+            unit.burrowed.toggle()
+            unit.nextBurrowToggle = time + (unit.burrowed ? Double.random(in: 2.5...4)
+                                                          : Double.random(in: 3.5...5.5))
+        }
+        // Surface to bite: no gnawing from underground.
+        if unit.burrowed, flatDistance(unit.pos, refs.beaconPos) < 2.6 {
+            unit.burrowed = false
+            unit.nextBurrowToggle = time + Double.random(in: 3.5...5.5)
+        }
+    }
+
+    /// True when a unit can't currently be hit or targeted.
+    private func isUntouchable(_ unit: EnemyUnit) -> Bool {
+        unit.kind == .worm && unit.burrowed
     }
 
     private func updateGlider(_ unit: EnemyUnit, dt: Float, refs: SceneRefs) {
@@ -1988,9 +2086,10 @@ final class GameEngine {
         let stunned = time < unit.stunnedUntil
         unit.chewing = false
 
-        // Hazard: steam zones slow and scald ground units.
+        // Hazard: steam zones slow and scald ground units. Burrowed worms
+        // tunnel safely beneath every surface hazard.
         var slowFactor: Float = 1
-        for steam in defenses where steam.kind == .steam && !steam.held {
+        for steam in defenses where steam.kind == .steam && !steam.held && !unit.burrowed {
             if flatDistance(unit.pos, steam.pos) < Config.mugRadius * steam.reach {
                 slowFactor = min(slowFactor, Config.mugSlowFactor)
                 damage(unit, Config.mugDPS * steam.power * Double(dt))
@@ -1999,14 +2098,14 @@ final class GameEngine {
         }
 
         // Hazard: glue traps all but stop anything wading through.
-        for glue in defenses where glue.kind == .glue && !glue.held {
+        for glue in defenses where glue.kind == .glue && !glue.held && !unit.burrowed {
             if flatDistance(unit.pos, glue.pos) < Config.glueRadius * glue.reach {
                 slowFactor = min(slowFactor, Config.glueSlowFactor)
             }
         }
 
         // Hazard: electrified tripwires zap and stun.
-        for trip in defenses where trip.kind == .tripwire && !trip.held {
+        for trip in defenses where trip.kind == .tripwire && !trip.held && !unit.burrowed {
             if time >= unit.nextZapAllowed,
                pointToSegmentDistanceXZ(unit.pos, trip.endA, trip.endB) < 1.0,
                unit.pos.y < 1.5 {
@@ -2031,7 +2130,7 @@ final class GameEngine {
             }
 
             let targetDist = flatDistance(unit.pos, target)
-            if targetDist < 2.2 && gnawsBeacon {
+            if targetDist < 2.2 && gnawsBeacon && !unit.burrowed {
                 // In gnawing range: stop and chew on the beacon.
                 damageBeacon(unit.kind.beaconDPS * Double(dt))
                 unit.chewing = true
@@ -2041,7 +2140,9 @@ final class GameEngine {
                 let flat = SIMD3<Float>(target.x - unit.pos.x, 0, target.z - unit.pos.z)
                 let dist = simd_length(flat)
                 let dir = dist > 0.01 ? flat / dist : SIMD3<Float>(0, 0, 1)
-                let speed = unit.speed * slowFactor
+                // Burrowed worms tunnel fast, under every hazard's reach.
+                let burrowBoost: Float = unit.burrowed ? 1.8 : 1
+                let speed = unit.speed * slowFactor * burrowBoost
                 let step = dir * speed * dt
 
                 let radius = unit.kind.radius
@@ -2101,8 +2202,9 @@ final class GameEngine {
             }
         }
 
-        // Contact damage to the player.
-        if unit.kind.playerDPS > 0, simd_distance(unit.center, playerCenter) < 1.6 {
+        // Contact damage to the player (not from underground).
+        if unit.kind.playerDPS > 0, !unit.burrowed,
+           simd_distance(unit.center, playerCenter) < 1.6 + max(0, unit.kind.radius - 0.8) {
             hurtPlayer(unit.kind.playerDPS * Double(dt))
             unit.chewing = true
         }
@@ -2123,7 +2225,7 @@ final class GameEngine {
     }
 
     private func damage(_ unit: EnemyUnit, _ amount: Double, impulseFrom: SIMD3<Float>? = nil) {
-        guard !unit.dead else { return }
+        guard !unit.dead, !isUntouchable(unit) else { return }
         unit.hp -= amount
         if unit.hp <= 0 {
             var impulse: SIMD3<Float>?
@@ -2156,13 +2258,15 @@ final class GameEngine {
                     case .swarmer: drop = [MaterialKind.fluff, .rubber].randomElement()!
                     case .wasp: drop = [MaterialKind.droplet, .match].randomElement()!
                     case .toyCar: drop = [MaterialKind.metal, .rubber, .battery].randomElement()!
-                    case .queen: drop = .battery
+                    case .roach: drop = [MaterialKind.metal, .match, .rubber].randomElement()!
+                    case .worm: drop = [MaterialKind.fluff, .droplet].randomElement()!
+                    case .queen, .spider: drop = .battery
                     }
                 }
                 spawnMaterial(drop, at: [unit.pos.x, max(0, unit.pos.y), unit.pos.z], refs: refs)
             }
-            // Queens always burst into bonus loot.
-            if let refs, unit.kind == .queen {
+            // Bosses always burst into bonus loot.
+            if let refs, unit.kind == .queen || unit.kind == .spider {
                 for _ in 0..<3 {
                     let offset = SIMD3<Float>(Float.random(in: -2...2), 0, Float.random(in: -2...2))
                     var spot = unit.pos + offset
@@ -2231,7 +2335,7 @@ final class GameEngine {
     private func nearestEnemy(to point: SIMD3<Float>, maxDist: Float) -> EnemyUnit? {
         var best: EnemyUnit?
         var bestDist = maxDist
-        for unit in enemies where !unit.dead {
+        for unit in enemies where !unit.dead && !isUntouchable(unit) {
             let d = simd_distance(unit.center, point)
             if d < bestDist {
                 bestDist = d
@@ -2311,12 +2415,13 @@ final class GameEngine {
         }
     }
 
-    /// Brief glowing bolt between two points (the drone's bonk).
-    private func spawnZap(from a: SIMD3<Float>, to b: SIMD3<Float>, refs: SceneRefs) {
+    /// Brief glowing bolt between two points (drone bonks, spider webs).
+    private func spawnZap(from a: SIMD3<Float>, to b: SIMD3<Float>, refs: SceneRefs,
+                          color: UIColor = .cyan) {
         let d = b - a
         let len = max(0.1, simd_length(d))
         let bolt = ModelEntity(mesh: .generateCylinder(height: 1, radius: 0.06),
-                               materials: [DeskScene.glow(UIColor.cyan)])
+                               materials: [DeskScene.glow(color)])
         bolt.position = (a + b) / 2
         bolt.orientation = simd_quatf(from: [0, 1, 0], to: d / len)
         bolt.scale = [1, len, 1]
@@ -2385,8 +2490,13 @@ final class GameEngine {
         case .spawning(var queue, var nextIn):
             nextIn -= Double(dt)
             if nextIn <= 0, !queue.isEmpty {
-                spawnEnemy(queue.removeFirst(), refs: refs)
-                nextIn = 0.8
+                // Later waves pour in faster AND in bursts, so the pressure
+                // keeps climbing instead of trickling.
+                let batch = min(queue.count, 1 + max(0, waveNumber - 5) / 2)
+                for _ in 0..<batch {
+                    spawnEnemy(queue.removeFirst(), refs: refs)
+                }
+                nextIn = max(0.2, 0.8 - 0.06 * Double(max(0, waveNumber - 1)))
             }
             waveState = queue.isEmpty ? .active : .spawning(queue, nextIn)
             syncEnemiesRemaining()
@@ -2437,12 +2547,17 @@ final class GameEngine {
     }
 
     /// Late-game specials layered on top of the wave table: wasps from wave 3,
-    /// toy cars from wave 4, and an occasional queen ant from wave 5.
-    private func specials(forWave n: Int) -> (wasps: Int, cars: Int, queens: Int) {
+    /// toy cars and roaches from wave 4, worms from wave 5, a queen ant every
+    /// third wave from 5, and a spider boss every third wave from 7.
+    private func specials(forWave n: Int)
+        -> (wasps: Int, cars: Int, queens: Int, roaches: Int, worms: Int, spiders: Int) {
         let wasps = n >= 3 ? min(6, (n - 2) * 2) : 0
         let cars = n >= 4 ? min(4, n - 3) : 0
         let queens = (n >= 5 && (n - 5) % 3 == 0) ? 1 : 0
-        return (wasps, cars, queens)
+        let roaches = n >= 4 ? min(6, n - 3) : 0
+        let worms = n >= 5 ? min(5, n - 4) : 0
+        let spiders = (n >= 7 && (n - 7) % 3 == 0) ? 1 : 0
+        return (wasps, cars, queens, roaches, worms, spiders)
     }
 
     private func startWave(_ refs: SceneRefs) {
@@ -2452,6 +2567,9 @@ final class GameEngine {
         spec.wasps = max(spec.wasps, extra.wasps)
         spec.cars = max(spec.cars, extra.cars)
         spec.queens = max(spec.queens, extra.queens)
+        spec.roaches = max(spec.roaches, extra.roaches)
+        spec.worms = max(spec.worms, extra.worms)
+        spec.spiders = max(spec.spiders, extra.spiders)
 
         var queue: [EnemyKind] = []
         queue.append(contentsOf: Array(repeating: EnemyKind.crawler, count: spec.crawlers))
@@ -2459,12 +2577,19 @@ final class GameEngine {
         queue.append(contentsOf: Array(repeating: EnemyKind.swarmer, count: spec.swarmers))
         queue.append(contentsOf: Array(repeating: EnemyKind.wasp, count: spec.wasps))
         queue.append(contentsOf: Array(repeating: EnemyKind.toyCar, count: spec.cars))
+        queue.append(contentsOf: Array(repeating: EnemyKind.roach, count: spec.roaches))
+        queue.append(contentsOf: Array(repeating: EnemyKind.worm, count: spec.worms))
         queue.shuffle()
-        // Queens stride in last, after their escort.
+        // Bosses stride in last, after their escort.
         queue.append(contentsOf: Array(repeating: EnemyKind.queen, count: spec.queens))
+        queue.append(contentsOf: Array(repeating: EnemyKind.spider, count: spec.spiders))
         waveState = .spawning(queue, 0.2)
-        if spec.queens > 0 {
+        if spec.spiders > 0 {
+            showMessage("Wave \(waveNumber) — A GIANT SPIDER descends! Watch for its webs!", duration: 5)
+        } else if spec.queens > 0 {
             showMessage("Wave \(waveNumber) — A QUEEN ANT approaches! Defend the Home Beacon!", duration: 5)
+        } else if spec.worms > 0 && waveNumber == 5 {
+            showMessage("Wave \(waveNumber) — worms are tunneling in! They can't be hit underground.", duration: 5)
         } else {
             showMessage("Wave \(waveNumber) — defend the Home Beacon!")
         }
@@ -2622,6 +2747,12 @@ final class GameEngine {
         case .trap:
             stock[.trap, default: 0] += recipe.uses
             showMessage("Poison Traps ready — drop them in a chokepoint.")
+        case .scrapPress:
+            scrap += 20
+            showMessage("Materials pressed into +20 scrap!")
+        case .ascensionShard:
+            ascensionShards += 1
+            showMessage("Ascension Shard forged — ascending now costs \(ascensionPrice) scrap at the bench.")
         }
     }
 

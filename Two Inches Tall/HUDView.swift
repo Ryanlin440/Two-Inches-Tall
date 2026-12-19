@@ -669,9 +669,9 @@ struct MenuOverlay: View {
                     }
 
                     Button {
-                        engine.launch(ar: true)
+                        showScanner = true
                     } label: {
-                        Label("PLAY ON YOUR REAL DESK · AR", systemImage: "arkit")
+                        Label("SCAN YOUR REAL DESK · PLAY IT", systemImage: "camera.viewfinder")
                             .font(.headline.weight(.black))
                             .foregroundStyle(arSupported ? .black : .gray)
                             .padding(.horizontal, 28)
@@ -683,8 +683,8 @@ struct MenuOverlay: View {
                     .disabled(!arSupported)
 
                     Text(arSupported
-                         ? "AR: ARKit scans for a flat surface and anchors the battlefield to it. Your phone becomes the tiny hero — physically lean down to desk level to fight."
-                         : "AR mode needs a real device with a camera (not the Simulator).")
+                         ? "Scan once and your real desk becomes a permanent battlefield — its surfaces turn into terrain, and you play it exactly like the virtual desk with normal controls. Saved desks appear as cards above."
+                         : "Desk scanning needs a real device with a camera (not the Simulator).")
                         .font(.caption)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.6))
@@ -702,6 +702,9 @@ struct MenuOverlay: View {
                 RoomStore.save(room)
                 savedRooms = RoomStore.list()
                 engine.selectedRoom = room
+                // Jump straight into the freshly scanned desk — it plays as a
+                // fixed arena with the normal controls.
+                engine.launch(ar: false)
             }
         }
         .onAppear {

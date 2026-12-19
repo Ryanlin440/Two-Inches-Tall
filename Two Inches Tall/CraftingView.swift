@@ -88,6 +88,37 @@ struct CraftingView: View {
                 }
 
                 Section {
+                    HStack(spacing: 12) {
+                        iconTile("sparkles", tint: .yellow)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("ASCEND → LEVEL \(engine.ascensionLevel + 1)")
+                                    .font(.subheadline.weight(.bold))
+                                categoryTag("PRESTIGE", tint: .yellow)
+                            }
+                            Text("Ends this run on your terms. Permanently gain +10% damage and +15 starting scrap. Shards forged this run: \(engine.ascensionShards) (−75 scrap each).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            dismiss()
+                            engine.buyAscension()
+                        } label: {
+                            Label("\(engine.ascensionPrice)", systemImage: "gearshape.2.fill")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.yellow)
+                        .disabled(engine.scrap < engine.ascensionPrice)
+                    }
+                } header: {
+                    Text("Ascension · scrap")
+                } footer: {
+                    Text("Ascension is permanent and survives forever — every future run starts stronger. Winning a run also lets you ascend for free. There's no ascending once the beacon falls, so bank it while you're ahead.")
+                }
+
+                Section {
                     Text("Materials glow around the arena — walk over them to collect. Enemies drop more when defeated, and fresh loot scatters after every wave.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -112,6 +143,8 @@ struct CraftingView: View {
         case .passive: return .green
         case .tapToUse: return .orange
         case .placeable: return .purple
+        case .economy: return .mint
+        case .prestige: return .yellow
         }
     }
 

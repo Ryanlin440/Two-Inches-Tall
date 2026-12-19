@@ -75,6 +75,7 @@ enum WeaponType: String, CaseIterable, Codable {
     case sprayGun         // the all-purpose spray, wielded as a weapon (uses charges)
     case needleBlaster    // fusion: rapier + slingshot
     case stormSticks      // fusion: dual sticks + a swatter
+    case needleBallista   // fusion: crossbow + needle blaster
 
     var displayName: String {
         switch self {
@@ -87,6 +88,7 @@ enum WeaponType: String, CaseIterable, Codable {
         case .sprayGun: return "All-Purpose Spray"
         case .needleBlaster: return "Needle Blaster"
         case .stormSticks: return "Storm Sticks"
+        case .needleBallista: return "Needle Ballista"
         }
     }
 
@@ -101,6 +103,7 @@ enum WeaponType: String, CaseIterable, Codable {
         case .sprayGun: return "aqi.medium"
         case .needleBlaster: return "wand.and.rays"
         case .stormSticks: return "bolt.badge.clock.fill"
+        case .needleBallista: return "arrow.up.forward.circle.fill"
         }
     }
 
@@ -108,13 +111,15 @@ enum WeaponType: String, CaseIterable, Codable {
         switch self {
         case .rapier: return 0.35
         case .slingshot: return 0.9
-        case .dualSticks: return 0.18
+        // Dual-wield sticks have no real delay — swing as fast as you can tap.
+        case .dualSticks: return 0.05
         case .swatter: return 0.6
         case .electricSwatter: return 0.65
         case .crossbow: return 1.1
         case .sprayGun: return 0.8
         case .needleBlaster: return 0.5
-        case .stormSticks: return 0.18
+        case .stormSticks: return 0.05
+        case .needleBallista: return 0.5
         }
     }
 
@@ -129,13 +134,14 @@ enum WeaponType: String, CaseIterable, Codable {
         case .sprayGun: return 40
         case .needleBlaster: return 48
         case .stormSticks: return 28
+        case .needleBallista: return 90
         }
     }
 
     /// Weapons whose attack is a shot rather than a melee swing (HUD label).
     var isRanged: Bool {
         switch self {
-        case .slingshot, .crossbow, .needleBlaster: return true
+        case .slingshot, .crossbow, .needleBlaster, .needleBallista: return true
         default: return false
         }
     }
@@ -148,6 +154,9 @@ enum EnemyKind {
     case wasp       // toy wasp: flies straight at the player and stings
     case toyCar     // wind-up racer: fast, armored, rams the beacon
     case queen      // queen ant: huge, tanky, births swarmers as she marches
+    case roach      // cockroach: fast, skittering mid-tier bruiser
+    case worm       // earthworm: burrows into the desk — untouchable underground
+    case spider     // spider boss: huge, webs the player to slow them down
 
     var maxHP: Double {
         switch self {
@@ -157,6 +166,9 @@ enum EnemyKind {
         case .wasp: return 45
         case .toyCar: return 130
         case .queen: return 420
+        case .roach: return 80
+        case .worm: return 70
+        case .spider: return 650
         }
     }
 
@@ -168,6 +180,9 @@ enum EnemyKind {
         case .wasp: return 3.9
         case .toyCar: return 5.0
         case .queen: return 1.4
+        case .roach: return 4.8
+        case .worm: return 2.0
+        case .spider: return 2.1
         }
     }
 
@@ -179,6 +194,9 @@ enum EnemyKind {
         case .wasp: return 0.5
         case .toyCar: return 1.0
         case .queen: return 1.4
+        case .roach: return 0.9
+        case .worm: return 0.7
+        case .spider: return 1.6
         }
     }
 
@@ -191,6 +209,9 @@ enum EnemyKind {
         case .wasp: return 0.5
         case .toyCar: return 0.6
         case .queen: return 1.1
+        case .roach: return 0.5
+        case .worm: return 0.35
+        case .spider: return 1.2
         }
     }
 
@@ -204,6 +225,9 @@ enum EnemyKind {
         case .wasp: return 12
         case .toyCar: return 16
         case .queen: return 45
+        case .roach: return 12
+        case .worm: return 14
+        case .spider: return 70
         }
     }
 
@@ -215,6 +239,9 @@ enum EnemyKind {
         case .wasp: return 0     // wasps hunt the player instead
         case .toyCar: return 10
         case .queen: return 15
+        case .roach: return 8
+        case .worm: return 10
+        case .spider: return 20
         }
     }
 
@@ -226,6 +253,9 @@ enum EnemyKind {
         case .wasp: return 14
         case .toyCar: return 16
         case .queen: return 22
+        case .roach: return 10
+        case .worm: return 8
+        case .spider: return 25
         }
     }
 }
@@ -238,6 +268,9 @@ struct WaveSpec {
     var wasps = 0
     var cars = 0
     var queens = 0
+    var roaches = 0
+    var worms = 0
+    var spiders = 0
 }
 
 // MARK: - Levels
@@ -377,6 +410,8 @@ enum CraftableID: String, CaseIterable, Hashable {
     case shoe
     case decoy
     case trap
+    case scrapPress
+    case ascensionShard
 }
 
 /// Short "what it does" tag shown on each crafting-bench row.
@@ -385,6 +420,8 @@ enum CraftCategory: String {
     case passive = "PASSIVE"
     case tapToUse = "TAP TO USE"
     case placeable = "PLACEABLE"
+    case economy = "ECONOMY"
+    case prestige = "PRESTIGE"
 }
 
 struct Recipe {
@@ -406,6 +443,8 @@ struct Recipe {
         case .shoe: return "shoe.fill"
         case .decoy: return "lightbulb.max.fill"
         case .trap: return "xmark.octagon.fill"
+        case .scrapPress: return "gearshape.2.fill"
+        case .ascensionShard: return "sparkles"
         }
     }
 
@@ -415,6 +454,8 @@ struct Recipe {
         case .magnet: return .passive
         case .shoe: return .tapToUse
         case .decoy, .trap: return .placeable
+        case .scrapPress: return .economy
+        case .ascensionShard: return .prestige
         }
     }
 
@@ -443,6 +484,12 @@ struct Recipe {
         Recipe(id: .trap, name: "Poison Trap",
                detail: "Placeable zone that poisons ants for 25 seconds. 2 traps.",
                costs: [.droplet: 1, .match: 1, .fluff: 1], uses: 2),
+        Recipe(id: .scrapPress, name: "Scrap Press",
+               detail: "Crush spare materials into +20 scrap. Repeatable — late-game loot is never wasted.",
+               costs: [.metal: 1, .rubber: 1, .fluff: 1], uses: 0),
+        Recipe(id: .ascensionShard, name: "Ascension Shard",
+               detail: "Condense materials into prestige: every shard forged this run cuts the Ascend price at the bench by 75 scrap. Repeatable.",
+               costs: [.metal: 2, .fluff: 2, .battery: 1, .droplet: 1], uses: 0),
     ]
 }
 
@@ -491,6 +538,8 @@ struct RunSave: Codable {
     var hasScatter: Bool?
     var converted: [String]?
     var defenses: [SavedDefense]?
+    var hasNeedleBallista: Bool?
+    var ascensionShards: Int?
 
     static let defaultsKey = "savedRun"
 }

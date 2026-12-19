@@ -817,6 +817,7 @@ enum DeskScene {
             .sprayGun: buildSprayCan(),
             .needleBlaster: buildNeedleBlaster(),
             .stormSticks: buildStormSticks(),
+            .needleBallista: buildNeedleBallista(),
         ]
         for (_, weapon) in extraWeapons {
             weapon.isEnabled = false
@@ -1110,6 +1111,42 @@ enum DeskScene {
         return parent
     }
 
+    /// Needle ballista: the crossbow's bent-wire bow mounted around the needle
+    /// blaster's long blade — a siege weapon at desk scale.
+    private static func buildNeedleBallista() -> Entity {
+        let parent = Entity()
+        parent.position = [0.36, -0.38, -0.6]
+        let wood = matte(UIColor(red: 0.6, green: 0.45, blue: 0.3, alpha: 1), roughness: 0.6)
+        let wire = metal(UIColor(white: 0.75, alpha: 1))
+        let needleMat = matte(UIColor(red: 0.85, green: 0.72, blue: 0.5, alpha: 1), roughness: 0.5)
+        // Heavy stock.
+        let stock = ModelEntity(mesh: .generateBox(width: 0.1, height: 0.1, depth: 1.1), materials: [wood])
+        stock.position = [0, 0, -0.35]
+        parent.addChild(stock)
+        // Twin bow limbs near the muzzle, larger than the crossbow's.
+        for side: Float in [-1, 1] {
+            let limb = ModelEntity(mesh: .generateCylinder(height: 0.7, radius: 0.035), materials: [wire])
+            limb.position = [side * 0.26, 0, -0.85]
+            limb.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+                * simd_quatf(angle: side * 0.35, axis: [1, 0, 0])
+            parent.addChild(limb)
+        }
+        let string = ModelEntity(mesh: .generateBox(width: 1.0, height: 0.025, depth: 0.025),
+                                 materials: [matte(UIColor(white: 0.9, alpha: 1), roughness: 0.9)])
+        string.position = [0, 0, -0.68]
+        parent.addChild(string)
+        // The long needle blade loaded down the middle.
+        let blade = ModelEntity(mesh: .generateCylinder(height: 1.5, radius: 0.05), materials: [needleMat])
+        blade.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        blade.position = [0, 0.05, -0.85]
+        parent.addChild(blade)
+        let tip = ModelEntity(mesh: .generateCone(height: 0.2, radius: 0.05), materials: [needleMat])
+        tip.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+        tip.position = [0, 0.05, -1.65]
+        parent.addChild(tip)
+        return parent
+    }
+
     /// Storm sticks: the dual pen & pencil crackling with swatter electricity.
     private static func buildStormSticks() -> Entity {
         let parent = Entity()
@@ -1144,7 +1181,109 @@ enum DeskScene {
         case .wasp: return makeWasp()
         case .toyCar: return makeToyCar()
         case .queen: return makeQueen()
+        case .roach: return makeRoach()
+        case .worm: return makeWorm()
+        case .spider: return makeSpider()
         }
+    }
+
+    /// Cockroach: a low, glossy brown skitterer with swept-back antennae.
+    /// Faces -Z like the ants.
+    private static func makeRoach() -> Entity {
+        let e = Entity()
+        let shell = matte(UIColor(red: 0.45, green: 0.26, blue: 0.1, alpha: 1), roughness: 0.35)
+        let dark = matte(UIColor(white: 0.15, alpha: 1), roughness: 0.6)
+        // Flat oval body.
+        let body = ModelEntity(mesh: .generateSphere(radius: 0.55), materials: [shell])
+        body.position = [0, 0.5, 0.1]
+        body.scale = [0.85, 0.45, 1.5]
+        e.addChild(body)
+        let head = sphere(radius: 0.26, dark, at: [0, 0.45, -0.8])
+        e.addChild(head)
+        // Long antennae swept back over the body.
+        for side: Float in [-1, 1] {
+            let antenna = ModelEntity(mesh: .generateCylinder(height: 1.1, radius: 0.03), materials: [dark])
+            antenna.position = [side * 0.18, 0.75, -0.3]
+            antenna.orientation = simd_quatf(angle: side * 0.25, axis: [0, 0, 1])
+                * simd_quatf(angle: 1.2, axis: [1, 0, 0])
+            e.addChild(antenna)
+        }
+        // Six short splayed legs.
+        for side: Float in [-1, 1] {
+            for zOff: Float in [-0.45, 0, 0.45] {
+                let leg = ModelEntity(mesh: .generateCylinder(height: 0.6, radius: 0.04), materials: [dark])
+                leg.position = [side * 0.5, 0.3, zOff]
+                leg.orientation = simd_quatf(angle: side * 1.1, axis: [0, 0, 1])
+                e.addChild(leg)
+            }
+        }
+        // Beady glow eyes.
+        for side: Float in [-1, 1] {
+            e.addChild(sphere(radius: 0.06, glow(UIColor.orange), at: [side * 0.12, 0.52, -1.0]))
+        }
+        return e
+    }
+
+    /// Earthworm: a segmented pink crawler. The engine sinks and squashes it
+    /// while burrowed.
+    private static func makeWorm() -> Entity {
+        let e = Entity()
+        let skin = matte(UIColor(red: 0.85, green: 0.55, blue: 0.55, alpha: 1), roughness: 0.7)
+        let band = matte(UIColor(red: 0.75, green: 0.42, blue: 0.45, alpha: 1), roughness: 0.7)
+        // Segments arching front (-z) to back, head slightly raised.
+        for i in 0..<5 {
+            let t = Float(i)
+            let seg = sphere(radius: 0.32 - t * 0.02, i == 1 ? band : skin,
+                             at: [0, 0.38 + sinf(t * 1.4) * 0.08, -0.6 + t * 0.33])
+            e.addChild(seg)
+        }
+        // Dark little eyes on the head segment.
+        for side: Float in [-1, 1] {
+            e.addChild(sphere(radius: 0.05, matte(UIColor(white: 0.1, alpha: 1)),
+                              at: [side * 0.12, 0.5, -0.82]))
+        }
+        return e
+    }
+
+    /// Spider boss: a hulking dark widow with eight arched legs, glowing red
+    /// eyes, and fangs. Webs the player to slow them. Faces -Z.
+    private static func makeSpider() -> Entity {
+        let e = Entity()
+        let body = matte(UIColor(red: 0.16, green: 0.12, blue: 0.2, alpha: 1), roughness: 0.45)
+        let dark = matte(UIColor(white: 0.1, alpha: 1), roughness: 0.6)
+        // Cephalothorax (front) and bulbous abdomen (rear).
+        e.addChild(sphere(radius: 0.75, body, at: [0, 1.1, -0.5]))
+        let abdomen = ModelEntity(mesh: .generateSphere(radius: 1.1), materials: [body])
+        abdomen.position = [0, 1.35, 0.8]
+        abdomen.scale = [1, 0.95, 1.15]
+        e.addChild(abdomen)
+        // Red hourglass mark on the abdomen.
+        e.addChild(sphere(radius: 0.22, glow(UIColor.red), at: [0, 1.0, 1.75]))
+        // Eight long arched legs, four per side.
+        for side: Float in [-1, 1] {
+            for (i, zOff) in [-1.0, -0.55, -0.1, 0.4].enumerated() {
+                let upper = ModelEntity(mesh: .generateCylinder(height: 1.6, radius: 0.07), materials: [dark])
+                upper.position = [side * 1.0, 1.15, Float(zOff)]
+                upper.orientation = simd_quatf(angle: side * 1.15, axis: [0, 0, 1])
+                    * simd_quatf(angle: Float(i - 2) * 0.22, axis: [1, 0, 0])
+                e.addChild(upper)
+                let lower = ModelEntity(mesh: .generateCylinder(height: 1.2, radius: 0.055), materials: [dark])
+                lower.position = [side * 1.75, 0.55, Float(zOff)]
+                lower.orientation = simd_quatf(angle: side * 0.35, axis: [0, 0, 1])
+                e.addChild(lower)
+            }
+        }
+        // Clustered glowing eyes and fangs.
+        for (x, y) in [(-0.22, 1.3), (0.22, 1.3), (-0.1, 1.42), (0.1, 1.42)] {
+            e.addChild(sphere(radius: 0.08, glow(UIColor.red), at: [Float(x), Float(y), -1.15]))
+        }
+        for side: Float in [-1, 1] {
+            let fang = ModelEntity(mesh: .generateCone(height: 0.4, radius: 0.1), materials: [dark])
+            fang.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+            fang.position = [side * 0.2, 0.75, -1.1]
+            e.addChild(fang)
+        }
+        return e
     }
 
     /// Segmented ant body: head (front, -z), thorax, abdomen, six splayed
