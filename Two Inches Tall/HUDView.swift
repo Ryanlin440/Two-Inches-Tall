@@ -596,34 +596,34 @@ struct MenuOverlay: View {
 
             // Scrollable so nothing is cut off on smaller screens.
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 18) {
-                    VStack(spacing: 6) {
+                VStack(spacing: 12) {
+                    VStack(spacing: 4) {
                         Text("TWO INCHES TALL")
-                            .font(.system(size: 40, weight: .black, design: .rounded))
+                            .font(.system(size: 32, weight: .black, design: .rounded))
                             .foregroundStyle(.cyan)
                         Text("You are 2 inches tall. The desk is the battlefield.")
-                            .font(.headline)
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.9))
                         if engine.ascensionLevel > 0 {
                             Label("ASCENSION \(engine.ascensionLevel) · +\(engine.ascensionLevel * 10)% damage · +\(engine.ascensionBonusScrap) starting scrap",
                                   systemImage: "sparkles")
-                                .font(.caption.weight(.heavy))
+                                .font(.caption2.weight(.heavy))
                                 .foregroundStyle(.yellow)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
                                 .background(.yellow.opacity(0.15), in: Capsule())
                         }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
                         instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
                         instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
                         instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn desk clutter — lamp, mug, cable, stapler, tape — into defenses")
                         instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
                     }
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(.white)
-                    .padding(18)
+                    .padding(12)
                     .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
                     // Mode select: built-in arenas, endless, and scanned rooms.
@@ -646,10 +646,10 @@ struct MenuOverlay: View {
                         engine.launch(ar: false)
                     } label: {
                         Text("START · VIRTUAL DESK")
-                            .font(.title3.weight(.black))
+                            .font(.headline.weight(.black))
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 36)
-                            .padding(.vertical, 14)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 11)
                             .background(.cyan, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -659,10 +659,10 @@ struct MenuOverlay: View {
                             engine.resumeSavedRun()
                         } label: {
                             Label("RESUME SAVED RUN", systemImage: "arrow.clockwise.circle.fill")
-                                .font(.headline.weight(.black))
+                                .font(.subheadline.weight(.black))
                                 .foregroundStyle(.black)
-                                .padding(.horizontal, 28)
-                                .padding(.vertical, 12)
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 10)
                                 .background(.green, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -672,10 +672,10 @@ struct MenuOverlay: View {
                         showScanner = true
                     } label: {
                         Label("SCAN YOUR REAL DESK · PLAY IT", systemImage: "camera.viewfinder")
-                            .font(.headline.weight(.black))
+                            .font(.subheadline.weight(.black))
                             .foregroundStyle(arSupported ? .black : .gray)
-                            .padding(.horizontal, 28)
-                            .padding(.vertical, 13)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 10)
                             .background(arSupported ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.15)),
                                         in: Capsule())
                     }
@@ -685,13 +685,13 @@ struct MenuOverlay: View {
                     Text(arSupported
                          ? "Scan once and your real desk becomes a permanent battlefield — its surfaces turn into terrain, and you play it exactly like the virtual desk with normal controls. Saved desks appear as cards above."
                          : "Desk scanning needs a real device with a camera (not the Simulator).")
-                        .font(.caption)
+                        .font(.caption2)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.6))
                         .frame(maxWidth: 420)
                 }
                 .padding()
-                .padding(.vertical, 24)
+                .padding(.vertical, 10)
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -725,7 +725,7 @@ struct MenuOverlay: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: "camera.metering.matrix")
-                    .font(.title3)
+                    .font(.headline)
                 Text(room.name)
                     .font(.caption.weight(.heavy))
                     .lineLimit(1)
@@ -737,7 +737,7 @@ struct MenuOverlay: View {
                     .foregroundStyle(best >= waveCount ? .green : .orange)
             }
             .foregroundStyle(.white)
-            .frame(width: 128, height: 96)
+            .frame(width: 128, height: 88)
             .background(selected ? Color.purple.opacity(0.35) : Color.white.opacity(0.07),
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(
@@ -767,7 +767,7 @@ struct MenuOverlay: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: on ? "infinity.circle.fill" : "infinity.circle")
-                    .font(.title3)
+                    .font(.headline)
                 Text("ENDLESS")
                     .font(.caption.weight(.heavy))
                 Text("Waves never stop")
@@ -778,7 +778,7 @@ struct MenuOverlay: View {
                     .foregroundStyle(on ? .yellow : .orange)
             }
             .foregroundStyle(.white)
-            .frame(width: 118, height: 96)
+            .frame(width: 118, height: 88)
             .background(on ? Color.yellow.opacity(0.25) : Color.white.opacity(0.07),
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(
@@ -795,13 +795,13 @@ struct MenuOverlay: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: "camera.viewfinder")
-                    .font(.title2)
+                    .font(.title3)
                 Text("SCAN NEW\nROOM")
                     .font(.caption.weight(.heavy))
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(arSupported ? .cyan : .gray)
-            .frame(width: 110, height: 96)
+            .frame(width: 110, height: 88)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
@@ -823,7 +823,7 @@ struct MenuOverlay: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: level.symbol)
-                    .font(.title3)
+                    .font(.headline)
                 Text(level.displayName)
                     .font(.caption.weight(.heavy))
                     .multilineTextAlignment(.center)
@@ -835,7 +835,7 @@ struct MenuOverlay: View {
                     .foregroundStyle(best >= waveCount ? .green : .orange)
             }
             .foregroundStyle(.white)
-            .frame(width: 118, height: 96)
+            .frame(width: 118, height: 88)
             .background(selected ? Color.cyan.opacity(0.25) : Color.white.opacity(0.07),
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(
