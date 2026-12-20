@@ -252,35 +252,101 @@ final class GameEngine {
 
     // MARK: - Ascension (permanent prestige)
 
-    /// Ascending resets the run but permanently boosts every future one.
-    /// Persisted across launches.
-    var ascensionLevel: Int = UserDefaults.standard.integer(forKey: "ascensionLevel")
+    /// Bumped whenever an ascension is banked, so views re-read the level.
+    private var ascensionToken = 0
+
+    /// Ascension caps here; reaching the cap unlocks Transcendence.
+    static let ascensionCap = 100
+
+    /// Ascension is tracked separately per game mode — endless runs, scanned
+    /// real desks, and standard runs each climb their own ladder.
+    private var modeSuffix: String {
+        if endlessMode { return "endless" }
+        if selectedRoom != nil { return "scanned" }
+        return "standard"
+    }
+    private var ascensionModeKey: String { "ascensionLevel.\(modeSuffix)" }
+    private var transcensionKey: String { "transcension.\(modeSuffix)" }
+
+    /// Ascending resets the run but permanently boosts every future one in
+    /// the same game mode. Persisted across launches.
+    var ascensionLevel: Int {
+        _ = ascensionToken
+        return UserDefaults.standard.integer(forKey: ascensionModeKey)
+    }
+
+    /// Transcensions: earned by cashing in 100 ascensions. Each one makes
+    /// every future run in this mode twice as easy, forever.
+    var transcensionLevel: Int {
+        _ = ascensionToken
+        return UserDefaults.standard.integer(forKey: transcensionKey)
+    }
+
+    /// Enemy HP and all incoming damage are halved per transcension.
+    var easeMult: Double { pow(0.5, Double(transcensionLevel)) }
+
     var ascensionDamageMult: Double { 1 + 0.1 * Double(ascensionLevel) }
     var ascensionBonusScrap: Int { ascensionLevel * 15 }
+
+    init() {
+        // One-time migration: the old global ascension level becomes the
+        // standard-mode ladder.
+        let defaults = UserDefaults.standard
+        if let old = defaults.object(forKey: "ascensionLevel") as? Int {
+            defaults.set(old, forKey: "ascensionLevel.standard")
+            defaults.removeObject(forKey: "ascensionLevel")
+        }
+    }
     /// Free ascend is a victory reward only — never after the beacon falls.
     var canAscend: Bool { phase == .victory }
 
-    /// Scrap price to ascend from the crafting bench mid-run. Steep, climbing
-    /// with each level, and discounted by Ascension Shards forged this run.
-    var ascensionPrice: Int {
-        max(150, 400 + 50 * ascensionLevel - 75 * ascensionShards)
+    /// Scrap price to ascend `increment` levels from the crafting bench.
+    /// Steep, climbing with each level, and discounted by Ascension Shards
+    /// forged this run.
+    func ascensionPrice(increment: Int = 1) -> Int {
+        var total = 0
+        for i in 0..<max(1, increment) {
+            total += max(150, 400 + 50 * (ascensionLevel + i) - 75 * ascensionShards)
+        }
+        return total
     }
+
+    var ascensionPrice: Int { ascensionPrice(increment: 1) }
 
     func ascend() {
         guard canAscend else { return }
-        performAscension()
+        performAscension(levels: 1)
     }
 
-    /// Mid-run ascension bought at the crafting bench.
-    func buyAscension() {
-        guard phase == .playing, scrap >= ascensionPrice else { return }
-        scrap -= ascensionPrice
-        performAscension()
+    /// Mid-run ascension bought at the crafting bench. Past level 10 the
+    /// bench offers 10-level jumps; the cap clamps everything.
+    func buyAscension(increment: Int = 1) {
+        let levels = min(max(1, increment), Self.ascensionCap - ascensionLevel)
+        guard phase == .playing, levels > 0,
+              scrap >= ascensionPrice(increment: levels) else { return }
+        scrap -= ascensionPrice(increment: levels)
+        performAscension(levels: levels)
     }
 
-    private func performAscension() {
-        ascensionLevel += 1
-        UserDefaults.standard.set(ascensionLevel, forKey: "ascensionLevel")
+    /// At the ascension cap: trade all 100 levels for a transcension —
+    /// every future run in this mode is permanently twice as easy.
+    var canTranscend: Bool { ascensionLevel >= Self.ascensionCap }
+
+    func transcend() {
+        guard canTranscend, phase == .playing || phase == .victory else { return }
+        UserDefaults.standard.set(transcensionLevel + 1, forKey: transcensionKey)
+        UserDefaults.standard.set(0, forKey: ascensionModeKey)
+        endRunForPrestige()
+    }
+
+    private func performAscension(levels: Int) {
+        UserDefaults.standard.set(min(Self.ascensionCap, ascensionLevel + levels),
+                                  forKey: ascensionModeKey)
+        endRunForPrestige()
+    }
+
+    private func endRunForPrestige() {
+        ascensionToken += 1
         // The old run is over for good — clear its save.
         UserDefaults.standard.removeObject(forKey: RunSave.defaultsKey)
         paused = false
@@ -358,7 +424,7 @@ final class GameEngine {
     @ObservationIgnored private var aimedInteractable: Interactable?
 
     // Crafting internals
-    @ObservationIgnored private var materialDrops: [(kind: MaterialKind, entity: Entity)] = []
+    @ObservationIgnored private var materialDrops: [(kind: MaterialKind, entity: Entity, count: Int)] = []
     @ObservationIgnored private var timedFX: [(entity: Entity, expiry: Double)] = []
     /// Spray cones animating outward: grown and faded per frame, then removed.
     @ObservationIgnored private var sprayFX: [(entity: Entity, start: Double, duration: Double)] = []
@@ -647,6 +713,7 @@ final class GameEngine {
         scrap -= Self.autoHitterCost
         hasAutoHitter = true
         showMessage("AUTO-BASHER deployed — a loyal drone now bonks anything that gets near you!", duration: 5)
+        autosave()
     }
 
     func buyScatterBands() {
@@ -654,6 +721,7 @@ final class GameEngine {
         scrap -= Self.scatterCost
         hasScatter = true
         showMessage("Scatter Bands fitted — slingshot shots now fire a 3-pellet spread!", duration: 5)
+        autosave()
     }
 
     func upgradeWeapon(_ type: WeaponType) {
@@ -661,6 +729,7 @@ final class GameEngine {
         scrap -= cost
         weaponLevels[type] = weaponLevel(type) + 1
         showMessage("\(type.displayName) upgraded to Lv \(weaponLevel(type)) — damage up!")
+        autosave()
     }
 
     struct WeaponCombo: Identifiable {
@@ -721,6 +790,7 @@ final class GameEngine {
             selectWeapon(combo.result)
         }
         showMessage("FUSED: \(combo.result.displayName) added to your hotbar!", duration: 5)
+        autosave()
     }
 
     /// Freeze/unfreeze the simulation (pause menu or crafting sheet). Pausing
@@ -737,8 +807,10 @@ final class GameEngine {
         }
     }
 
-    /// Leave the current run and return to the main menu.
+    /// Leave the current run and return to the main menu, saving on the way
+    /// out so nothing bought this wave is lost.
     func quitToMenu() {
+        autosave()
         paused = false
         pauseMenuShown = false
         phase = .menu
@@ -778,6 +850,7 @@ final class GameEngine {
         rebuildColliders(refs)
         convertPrompt = nil
         aimedInteractable = nil
+        autosave()
     }
 
     // MARK: - Defense construction & shop
@@ -847,38 +920,51 @@ final class GameEngine {
     }
 
     /// Scrap price for an extra defense bought from the crafting bench.
-    static func defensePrice(_ kind: DefenseDevice.Kind) -> Int {
+    /// Buying above level 1 bundles in every upgrade step's cost, so it's a
+    /// convenience, not a discount.
+    static func defensePrice(_ kind: DefenseDevice.Kind, level: Int = 1) -> Int {
+        var price: Int
         switch kind {
-        case .turret: return 70
-        case .steam: return 45
-        case .tripwire: return 55
-        case .stapler: return 60
-        case .glue: return 40
+        case .turret: price = 70
+        case .steam: price = 45
+        case .tripwire: price = 55
+        case .stapler: price = 60
+        case .glue: price = 40
         }
+        for l in 1..<max(1, level) {
+            price += 25 + l * 15
+        }
+        return price
     }
 
-    /// Buy an additional defense with scrap; it deploys right in front of you.
-    func buyDefense(_ kind: DefenseDevice.Kind) {
+    /// Buy an additional defense with scrap, pre-upgraded to the chosen
+    /// level; it deploys right in front of you.
+    func buyDefense(_ kind: DefenseDevice.Kind, level: Int = 1) {
         guard phase == .playing, let refs else { return }
-        let price = Self.defensePrice(kind)
+        let lvl = max(1, min(DefenseDevice.maxLevel, level))
+        let price = Self.defensePrice(kind, level: lvl)
         guard scrap >= price else { return }
         scrap -= price
         let spot = placementSpot(refs)
+        let device: DefenseDevice
         switch kind {
         case .turret:
-            addTurretDevice(at: spot, refs: refs)
+            device = addTurretDevice(at: spot, refs: refs)
         case .steam:
-            addSteamDevice(at: spot, refs: refs)
+            device = addSteamDevice(at: spot, refs: refs)
         case .tripwire:
             let (_, dir) = cameraRay(refs)
             let (a, b) = tripwireEndpoints(around: spot, facing: dir, halfLen: 4)
-            addTripwireDevice(from: a, to: b, refs: refs)
+            device = addTripwireDevice(from: a, to: b, refs: refs)
         case .stapler:
-            addStaplerDevice(at: spot, refs: refs)
+            device = addStaplerDevice(at: spot, refs: refs)
         case .glue:
-            addGlueDevice(at: spot, refs: refs)
+            device = addGlueDevice(at: spot, refs: refs)
         }
-        showMessage("\(kind.title) deployed in front of you — pick it up to reposition it.")
+        device.level = lvl
+        device.entity.scale = SIMD3<Float>(repeating: device.deployedScale)
+        showMessage("\(kind.title) Lv \(lvl) deployed in front of you — pick it up to reposition it.")
+        autosave()
     }
 
     /// Upgrade the deployed defense under the crosshair with scrap.
@@ -889,6 +975,7 @@ final class GameEngine {
         device.level += 1
         device.entity.scale = SIMD3<Float>(repeating: device.deployedScale)
         showMessage("\(device.kind.title) upgraded to Lv \(device.level)!")
+        autosave()
     }
 
     /// Lays tripwire endpoints perpendicular to the view direction, clamped
@@ -924,9 +1011,11 @@ final class GameEngine {
         showMessage("Progress saved — resume it anytime from the main menu.", duration: 4)
     }
 
-    /// Silent save after every cleared wave, so progress survives even if the
-    /// player forgets to save manually.
-    private func autosave() {
+    /// Silent save, fired after every cleared wave AND after every craft,
+    /// fusion, upgrade, purchase, or conversion — so weapons bought during
+    /// the between-wave countdown survive a quit. Also called when the app
+    /// backgrounds. No-op outside a run.
+    func autosave() {
         guard let save = makeSave() else { return }
         persist(save)
     }
@@ -1131,7 +1220,7 @@ final class GameEngine {
     }
 
     private func hurtPlayer(_ amount: Double) {
-        playerHP -= amount
+        playerHP -= amount * easeMult
         lastDamagedAt = time
         if damageEffectsEnabled {
             damageFlash = 1
@@ -1140,7 +1229,7 @@ final class GameEngine {
     }
 
     private func damageBeacon(_ amount: Double) {
-        beaconHP -= amount
+        beaconHP -= amount * easeMult
         beaconDamagedAt = time
     }
 
@@ -1410,8 +1499,41 @@ final class GameEngine {
         return target
     }
 
+    /// Where the carried object would land if the player is aiming past the
+    /// desk edge — nil when the drop point is safely on the desk.
+    private func overboardTarget(_ refs: SceneRefs) -> SIMD3<Float>? {
+        let (origin, dir) = cameraRay(refs)
+        let flatLen = simd_length(SIMD2<Float>(dir.x, dir.z))
+        let flatDir = flatLen > 0.01 ? SIMD3<Float>(dir.x / flatLen, 0, dir.z / flatLen) : SIMD3<Float>(0, 0, -1)
+        let base = arMode ? origin : playerPos
+        let target = base + flatDir * 3.5
+        guard abs(target.x) > arenaHalfX || abs(target.z) > arenaHalfZ else { return nil }
+        return SIMD3<Float>(target.x, max(0.5, base.y + 0.5), target.z)
+    }
+
     private func placeCarried(_ refs: SceneRefs) {
         guard let obj = carried else { return }
+
+        // Aiming past the desk edge throws the object overboard — books,
+        // erasers, dice, anything carriable is gone for the rest of the run.
+        if let spot = overboardTarget(refs) {
+            obj.heldOrConsumed = true
+            obj.collider = nil
+            carried = nil
+            obj.entity.removeFromParent()
+            refs.dynamicRoot.addChild(obj.entity)
+            obj.entity.position = spot
+            obj.entity.orientation = obj.homeOrientation
+            let away = SIMD3<Float>(spot.x - playerPos.x, 0, spot.z - playerPos.z)
+            let flat = simd_length(away)
+            let push = flat > 0.01 ? away / flat * 6 : SIMD3<Float>(0, 0, -6)
+            corpses.append(Corpse(entity: obj.entity, velocity: push + SIMD3<Float>(0, 1.5, 0)))
+            rebuildColliders(refs)
+            removePlacementGhost()
+            showMessage("The \(obj.kind.title.lowercased()) tumbles off the desk — gone for good.")
+            return
+        }
+
         let target = carriedPlacementTarget(refs)
 
         obj.entity.removeFromParent()
@@ -1477,7 +1599,8 @@ final class GameEngine {
                 ghost.scale = SIMD3<Float>(repeating: device.deployedScale)
             }
         } else if carried != nil {
-            ghost.position = carriedPlacementTarget(refs)
+            // Preview hangs off the edge when the drop would discard the item.
+            ghost.position = overboardTarget(refs) ?? carriedPlacementTarget(refs)
         } else {
             removePlacementGhost()
         }
@@ -1550,7 +1673,9 @@ final class GameEngine {
             aimedPickup = nil
             aimedDevice = nil
         } else if let carried {
-            label = "PLACE \(carried.kind.title.uppercased())"
+            label = overboardTarget(refs) == nil
+                ? "PLACE \(carried.kind.title.uppercased())"
+                : "TOSS \(carried.kind.title.uppercased()) OFF THE DESK"
             aimedDevice = nil
         } else {
             updatePickupAimTargets(refs)
@@ -2615,8 +2740,9 @@ final class GameEngine {
         entity.position = pos
         refs.dynamicRoot.addChild(entity)
 
-        // Mobs toughen up and speed up a little with every wave.
-        let hpMult = 1 + 0.12 * Double(max(0, waveNumber - 1))
+        // Mobs toughen up and speed up a little with every wave; transcension
+        // permanently halves their HP per level.
+        let hpMult = (1 + 0.12 * Double(max(0, waveNumber - 1))) * easeMult
         let speedMult = min(1.6, 1 + 0.04 * Float(max(0, waveNumber - 1)))
         let unit = EnemyUnit(kind: kind, entity: entity, pos: pos,
                              hpMult: hpMult, speedMult: speedMult)
@@ -2671,10 +2797,21 @@ final class GameEngine {
     }
 
     private func spawnMaterial(_ kind: MaterialKind, at pos: SIMD3<Float>, refs: SceneRefs) {
+        // Stack onto a nearby orb of the same kind instead of spawning yet
+        // another entity — late-game loot piles were tanking the frame rate.
+        // A stacked orb grows so its value reads at a glance.
+        for index in materialDrops.indices where materialDrops[index].kind == kind {
+            if flatDistance(materialDrops[index].entity.position, pos) < 3 {
+                materialDrops[index].count += 1
+                let grow = 1 + 0.18 * Float(min(5, materialDrops[index].count - 1))
+                materialDrops[index].entity.scale = SIMD3<Float>(repeating: grow)
+                return
+            }
+        }
         let orb = DeskScene.makeMaterialOrb(kind)
         orb.position = pos
         refs.dynamicRoot.addChild(orb)
-        materialDrops.append((kind, orb))
+        materialDrops.append((kind, orb, 1))
     }
 
     /// Walk-over collection, with spin/bob so the orbs read as loot. With the
@@ -2702,7 +2839,10 @@ final class GameEngine {
         for index in collected.reversed() {
             let drop = materialDrops.remove(at: index)
             drop.entity.removeFromParent()
-            materials[drop.kind, default: 0] += 1
+            materials[drop.kind, default: 0] += drop.count
+            if drop.count > 1 {
+                showMessage("Picked up ×\(drop.count) \(drop.kind.displayName.lowercased())!", duration: 1.5)
+            }
         }
     }
 
@@ -2754,6 +2894,7 @@ final class GameEngine {
             ascensionShards += 1
             showMessage("Ascension Shard forged — ascending now costs \(ascensionPrice) scrap at the bench.")
         }
+        autosave()
     }
 
     func useItem(_ kind: UsableKind) {
@@ -2948,6 +3089,11 @@ final class GameEngine {
     private func regenerate(dt: Float) {
         if time - lastDamagedAt > Config.regenDelay, playerHP > 0, playerHP < Config.playerMaxHP {
             playerHP = min(Config.playerMaxHP, playerHP + Config.regenRate * Double(dt))
+        }
+        // The beacon slowly mends itself once nothing has chewed on it for a
+        // while — a trickle, not a bailout.
+        if time - beaconDamagedAt > Config.beaconRegenDelay, beaconHP > 0, beaconHP < Config.beaconMaxHP {
+            beaconHP = min(Config.beaconMaxHP, beaconHP + Config.beaconRegenRate * Double(dt))
         }
     }
 

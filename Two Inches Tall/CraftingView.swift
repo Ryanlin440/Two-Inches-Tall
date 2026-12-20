@@ -13,6 +13,10 @@ import SwiftUI
 struct CraftingView: View {
     let engine: GameEngine
     @Environment(\.dismiss) private var dismiss
+    /// Defense shop: deploy level for purchased defenses (price scales).
+    @State private var buyDefenseLevel = 1
+    /// Ascension bulk-buy: 10-level jumps unlock at ascension 10.
+    @State private var ascendByTen = false
 
     var body: some View {
         NavigationStack {
@@ -76,6 +80,15 @@ struct CraftingView: View {
                 }
 
                 Section {
+                    Stepper(value: $buyDefenseLevel, in: 1...DefenseDevice.maxLevel) {
+                        HStack(spacing: 8) {
+                            Text("Deploy at level")
+                                .font(.subheadline.weight(.bold))
+                            Text("LV \(buyDefenseLevel)")
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundStyle(.orange)
+                        }
+                    }
                     shopRow(.turret, detail: "A second heat turret, deployed in front of you.")
                     shopRow(.stapler, detail: "A staple turret that snipes crawlers with staple bolts.")
                     shopRow(.steam, detail: "Another scalding steam zone to slow the horde.")
@@ -84,38 +97,26 @@ struct CraftingView: View {
                 } header: {
                     Text("Defense Shop · scrap")
                 } footer: {
-                    Text("Bought defenses drop right in front of you — pick them up to reposition, and aim at any deployed defense to upgrade it with scrap.")
+                    Text("Pick a deploy level to buy defenses pre-upgraded — same total cost as upgrading by hand, none of the aiming. Bought defenses drop right in front of you; pick them up to reposition.")
                 }
 
                 Section {
-                    HStack(spacing: 12) {
-                        iconTile("sparkles", tint: .yellow)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text("ASCEND → LEVEL \(engine.ascensionLevel + 1)")
-                                    .font(.subheadline.weight(.bold))
-                                categoryTag("PRESTIGE", tint: .yellow)
+                    if engine.canTranscend {
+                        transcendRow
+                    } else {
+                        if engine.ascensionLevel >= 10 {
+                            Picker("Ascend by", selection: $ascendByTen) {
+                                Text("+1 level").tag(false)
+                                Text("+10 levels").tag(true)
                             }
-                            Text("Ends this run on your terms. Permanently gain +10% damage and +15 starting scrap. Shards forged this run: \(engine.ascensionShards) (−75 scrap each).")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            .pickerStyle(.segmented)
                         }
-                        Spacer()
-                        Button {
-                            dismiss()
-                            engine.buyAscension()
-                        } label: {
-                            Label("\(engine.ascensionPrice)", systemImage: "gearshape.2.fill")
-                                .font(.caption.weight(.bold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.yellow)
-                        .disabled(engine.scrap < engine.ascensionPrice)
+                        ascendRow
                     }
                 } header: {
                     Text("Ascension · scrap")
                 } footer: {
-                    Text("Ascension is permanent and survives forever — every future run starts stronger. Winning a run also lets you ascend for free. There's no ascending once the beacon falls, so bank it while you're ahead.")
+                    Text("Ascension is permanent for this game mode — standard runs, endless runs, and scanned desks each climb their own ladder (cap: \(GameEngine.ascensionCap), then Transcendence unlocks). Winning a run also lets you ascend for free. There's no ascending once the beacon falls, so bank it while you're ahead.")
                 }
 
                 Section {
@@ -170,6 +171,62 @@ struct CraftingView: View {
     }
 
     // MARK: - Rows
+
+    /// Ascend row, respecting the +1/+10 adjuster and the level cap.
+    private var ascendRow: some View {
+        let steps = min(ascendByTen && engine.ascensionLevel >= 10 ? 10 : 1,
+                        GameEngine.ascensionCap - engine.ascensionLevel)
+        let price = engine.ascensionPrice(increment: steps)
+        return HStack(spacing: 12) {
+            iconTile("sparkles", tint: .yellow)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("ASCEND → LEVEL \(engine.ascensionLevel + steps)")
+                        .font(.subheadline.weight(.bold))
+                    categoryTag("PRESTIGE", tint: .yellow)
+                }
+                Text("Ends this run on your terms. Permanently +10% damage and +15 starting scrap per level. Shards forged this run: \(engine.ascensionShards) (−75 scrap each).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                dismiss()
+                engine.buyAscension(increment: steps)
+            } label: {
+                Label("\(price)", systemImage: "gearshape.2.fill")
+                    .font(.caption.weight(.bold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.yellow)
+            .disabled(engine.scrap < price || steps <= 0)
+        }
+    }
+
+    /// Shown at the ascension cap: trade all 100 levels for a permanent 2×
+    /// difficulty cut in this mode.
+    private var transcendRow: some View {
+        HStack(spacing: 12) {
+            iconTile("crown.fill", tint: .yellow)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("TRANSCEND → ×\(engine.transcensionLevel + 1)")
+                        .font(.subheadline.weight(.bold))
+                    categoryTag("TRANSCEND", tint: .yellow)
+                }
+                Text("You've hit ascension \(GameEngine.ascensionCap). Trade all of it to restart the ladder — and make every future run in this mode permanently TWICE as easy (enemies at half strength). Stacks.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("TRANSCEND") {
+                dismiss()
+                engine.transcend()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.yellow)
+        }
+    }
 
     private func recipeRow(_ recipe: Recipe) -> some View {
         let craftable = engine.canCraft(recipe)
@@ -310,11 +367,11 @@ struct CraftingView: View {
     }
 
     private func shopRow(_ kind: DefenseDevice.Kind, detail: String) -> some View {
-        let price = GameEngine.defensePrice(kind)
+        let price = GameEngine.defensePrice(kind, level: buyDefenseLevel)
         return HStack(spacing: 12) {
             iconTile(kind.symbol, tint: .orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text(kind.title)
+                Text("\(kind.title)\(buyDefenseLevel > 1 ? " · LV \(buyDefenseLevel)" : "")")
                     .font(.subheadline.weight(.bold))
                 Text(detail)
                     .font(.caption)
@@ -322,7 +379,7 @@ struct CraftingView: View {
             }
             Spacer()
             Button {
-                engine.buyDefense(kind)
+                engine.buyDefense(kind, level: buyDefenseLevel)
             } label: {
                 Label("\(price)", systemImage: "gearshape.2.fill")
                     .font(.caption.weight(.bold))

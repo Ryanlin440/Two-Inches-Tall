@@ -11,6 +11,7 @@ import RealityKit
 
 struct GameScreen: View {
     let engine: GameEngine
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -50,6 +51,13 @@ struct GameScreen: View {
         }
         .persistentSystemOverlays(.hidden)
         .statusBarHidden()
+        // Leaving the app mid-run (home swipe, lock, app switcher) saves
+        // silently so nothing is lost if iOS kills the game in the background.
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active {
+                engine.autosave()
+            }
+        }
     }
 }
 

@@ -604,28 +604,24 @@ struct MenuOverlay: View {
                         Text("You are 2 inches tall. The desk is the battlefield.")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.9))
-                        if engine.ascensionLevel > 0 {
-                            Label("ASCENSION \(engine.ascensionLevel) · +\(engine.ascensionLevel * 10)% damage · +\(engine.ascensionBonusScrap) starting scrap",
-                                  systemImage: "sparkles")
-                                .font(.caption2.weight(.heavy))
-                                .foregroundStyle(.yellow)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(.yellow.opacity(0.15), in: Capsule())
+                        if engine.ascensionLevel > 0 || engine.transcensionLevel > 0 {
+                            HStack(spacing: 6) {
+                                if engine.transcensionLevel > 0 {
+                                    Label("TRANSCENDED ×\(engine.transcensionLevel) · enemies at 1/\(1 << engine.transcensionLevel) strength",
+                                          systemImage: "crown.fill")
+                                }
+                                if engine.ascensionLevel > 0 {
+                                    Label("ASCENSION \(engine.ascensionLevel) (this mode) · +\(engine.ascensionLevel * 10)% damage · +\(engine.ascensionBonusScrap) scrap",
+                                          systemImage: "sparkles")
+                                }
+                            }
+                            .font(.caption2.weight(.heavy))
+                            .foregroundStyle(.yellow)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.yellow.opacity(0.15), in: Capsule())
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
-                        instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
-                        instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
-                        instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn desk clutter — lamp, mug, cable, stapler, tape — into defenses")
-                        instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.white)
-                    .padding(12)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-
                     // Mode select: built-in arenas, endless, and scanned rooms.
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -681,6 +677,20 @@ struct MenuOverlay: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!arSupported)
+
+                    // How-to-play text lives below the actions, so the buttons
+                    // are the first thing a player sees.
+                    VStack(alignment: .leading, spacing: 6) {
+                        instructionRow("l.joystick.tilt.left.fill", "Left side: move · Right side: look")
+                        instructionRow("figure.run", "Push the stick to its edge to sprint · tap JUMP to climb")
+                        instructionRow("square.grid.2x2.fill", "Tap the weapon hotbar to switch · walk over pens & pencils to dual-wield")
+                        instructionRow("bolt.fill", "Aim at the glowing ⚡ pins to turn desk clutter — lamp, mug, cable, stapler, tape — into defenses")
+                        instructionRow("house.fill", "Survive every wave. Protect the Home Beacon.")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(12)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
                     Text(arSupported
                          ? "Scan once and your real desk becomes a permanent battlefield — its surfaces turn into terrain, and you play it exactly like the virtual desk with normal controls. Saved desks appear as cards above."

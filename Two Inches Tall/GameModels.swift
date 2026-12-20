@@ -31,6 +31,9 @@ enum Config {
     static let startingScrap = 30
     static let regenDelay: Double = 4
     static let regenRate: Double = 6
+    // The beacon slowly self-repairs once it's had a breather.
+    static let beaconRegenDelay: Double = 8
+    static let beaconRegenRate: Double = 1.5
     static let waveClearBonus = 20
     static let fallDamage: Double = 25
 

@@ -10,6 +10,7 @@
 import SwiftUI
 import RealityKit
 import ARKit
+import AVFoundation
 import Observation
 
 // MARK: - Saved room model
@@ -75,23 +76,24 @@ enum RoomStore {
 @Observable
 final class RoomScanner: NSObject, ARSessionDelegate {
     private(set) var surfaces: [UUID: ScannedSurface] = [:]
-    @ObservationIgnored private let arSession = ARSession()
-    @ObservationIgnored private let spatialSession = SpatialTrackingSession()
+    @ObservationIgnored private weak var session: ARSession?
 
     var horizontalCount: Int { surfaces.values.filter { !$0.vertical }.count }
     var verticalCount: Int { surfaces.values.filter { $0.vertical }.count }
     var readyToSave: Bool { horizontalCount >= 1 }
 
-    func start() async {
-        arSession.delegate = self
+    /// Takes over an ARView's session: the view renders the camera feed, we
+    /// get the plane anchors through its delegate callbacks.
+    func attach(to session: ARSession) {
+        self.session = session
+        session.delegate = self
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
-        _ = await spatialSession.run(SpatialTrackingSession.Configuration(tracking: [.plane]),
-                                     session: arSession, arConfiguration: config)
+        session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
 
     func stop() {
-        arSession.pause()
+        session?.pause()
     }
 
     func makeRoom(named name: String) -> ScannedRoom {
@@ -128,27 +130,45 @@ final class RoomScanner: NSObject, ARSessionDelegate {
 
 // MARK: - Scanner UI
 
+/// Classic ARView camera layer for the scanner. Unlike RealityView's
+/// spatial-tracking camera, ARView owns its own session and passthrough
+/// directly, so the feed reliably appears — and detected planes are
+/// highlighted so players can see their scanning progress.
+private struct ScannerARView: UIViewRepresentable {
+    let scanner: RoomScanner
+
+    func makeUIView(context: Context) -> ARView {
+        let view = ARView(frame: .zero)
+        view.debugOptions = [.showAnchorGeometry]
+        scanner.attach(to: view.session)
+        return view
+    }
+
+    func updateUIView(_ uiView: ARView, context: Context) {}
+}
+
 struct RoomScannerView: View {
     let onSave: (ScannedRoom) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var scanner = RoomScanner()
     @State private var roomName = "My Room"
+    @State private var cameraDenied = false
 
     var body: some View {
         ZStack {
-            RealityView { content in
-                content.camera = .spatialTracking
-                await scanner.start()
-            }
-            .ignoresSafeArea()
+            ScannerARView(scanner: scanner)
+                .ignoresSafeArea()
 
             VStack {
                 VStack(spacing: 6) {
                     Text("SCANNING ROOM")
                         .font(.headline.weight(.black))
-                    Text("Pan your phone slowly across desks, tables, floors, and walls. Good lighting helps.")
+                    Text(cameraDenied
+                         ? "Camera access is off — enable it in Settings → Two Inches Tall to scan."
+                         : "Pan your phone slowly across desks, tables, floors, and walls. Good lighting helps.")
                         .font(.caption)
                         .multilineTextAlignment(.center)
+                        .foregroundStyle(cameraDenied ? .red : .white)
                     HStack(spacing: 16) {
                         Label("\(scanner.horizontalCount) surfaces", systemImage: "square.3.layers.3d.top.filled")
                         Label("\(scanner.verticalCount) walls", systemImage: "rectangle.portrait.fill")
@@ -204,5 +224,9 @@ struct RoomScannerView: View {
             .padding()
         }
         .statusBarHidden()
+        .task {
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            cameraDenied = status == .denied || status == .restricted
+        }
     }
 }
