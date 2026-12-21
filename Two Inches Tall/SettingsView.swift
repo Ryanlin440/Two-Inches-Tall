@@ -19,6 +19,8 @@ enum GameSettings {
     static let jumpPosYKey = "jumpPosY"
     static let walkBobKey = "walkBob"
     static let damageEffectsKey = "damageEffects"
+    /// Seconds of breather between waves (3–15; 0/unset means the default 8).
+    static let waveBreakKey = "waveBreakSeconds"
 }
 
 struct SettingsView: View {
@@ -29,6 +31,7 @@ struct SettingsView: View {
     @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
     @AppStorage(GameSettings.walkBobKey) private var walkBob = true
     @AppStorage(GameSettings.damageEffectsKey) private var damageEffects = true
+    @AppStorage(GameSettings.waveBreakKey) private var waveBreak = 8.0
     @Environment(\.dismiss) private var dismiss
     @State private var showLayoutEditor = false
     @State private var saved = false
@@ -75,6 +78,27 @@ struct SettingsView: View {
                     Text("Button Layout")
                 } footer: {
                     Text("Opens a full-screen editor to drag the joystick, attack button, and jump button exactly where your thumbs rest. The weapon hotbar and item bar ride above the attack button.")
+                }
+
+                Section {
+                    HStack {
+                        Text("Break between waves")
+                        Spacer()
+                        Text("\(Int(waveBreak))s")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.orange)
+                    }
+                    Slider(value: $waveBreak, in: 3...15, step: 1) {
+                        Text("Break between waves")
+                    } minimumValueLabel: {
+                        Text("3s").font(.caption2)
+                    } maximumValueLabel: {
+                        Text("15s").font(.caption2)
+                    }
+                } header: {
+                    Text("Wave Pacing")
+                } footer: {
+                    Text("How long the countdown between waves lasts. Shorten it if the breather feels too long — you can still open the crafting bench during the fight.")
                 }
 
                 Section {

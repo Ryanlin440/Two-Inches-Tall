@@ -47,7 +47,7 @@ final class Interactable {
 /// everything else can be carried and placed as cover or barricades.
 final class PickupObject {
     enum Kind {
-        case pencil, pen, eraser, die, book
+        case pencil, pen, eraser, die, book, keyboard
 
         /// Pens and pencils are scavenged as dual-wield weapon parts.
         var isWeaponStick: Bool { self == .pencil || self == .pen }
@@ -59,11 +59,13 @@ final class PickupObject {
             case .eraser: return "Eraser"
             case .die: return "Die"
             case .book: return "Book"
+            case .keyboard: return "Keyboard"
             }
         }
 
         /// Default collider footprint when placed in the world. Books pass an
-        /// explicit per-instance size since they vary.
+        /// explicit per-instance size since they vary. The keyboard's stays
+        /// low enough to remain walkable terrain, like it always was.
         var colliderSize: SIMD3<Float> {
             switch self {
             case .pencil: return [10, 0.6, 0.7]
@@ -71,8 +73,17 @@ final class PickupObject {
             case .eraser: return [2.6, 1.7, 1.6]   // tall enough to wall off ants
             case .die: return [1.2, 1.2, 1.2]
             case .book: return [7, 1.1, 5]
+            case .keyboard: return [15.6, 0.9, 5.2]
             }
         }
+
+        /// Extra shrink while riding the carry mount, so the keyboard doesn't
+        /// fill the whole screen in your hands.
+        var carryScale: Float { self == .keyboard ? 0.22 : 1 }
+
+        /// Aim-sphere radius for the pick-up prompt — big objects get a
+        /// proportionally bigger target.
+        var aimRadius: Float { self == .keyboard ? 4.5 : 2.4 }
     }
 
     let kind: Kind
@@ -366,9 +377,6 @@ enum DeskScene {
         } else {
             buildArMat(root)
         }
-        if layout.hasKeyboard {
-            buildKeyboard(root, colliders: &colliders)
-        }
         // Convertible objects own their colliders, so the engine can drop a
         // converted object's footprint along with its model.
         let (mugEntity, mugColliders) = buildMug(root)
@@ -479,22 +487,23 @@ enum DeskScene {
         }
     }
 
-    private static func buildKeyboard(_ root: Entity, colliders: inout [BoxCollider]) {
-        let basePos = layout.keyboardCenter
+    /// Keyboard model with its origin at the bottom-center, so it can be
+    /// picked up, carried, and dropped (or hurled off the desk) like the
+    /// other pickups. The keycaps stay low enough to walk across.
+    private static func makeKeyboardModel() -> Entity {
+        let parent = Entity()
         let baseSize = SIMD3<Float>(15.6, 0.9, 5.2)
-        let base = box(baseSize, matte(UIColor(white: 0.22, alpha: 1), roughness: 0.6), at: basePos)
-        root.addChild(base)
-        colliders.append(BoxCollider(center: basePos, size: baseSize))
-
-        // A grid of keycaps on top — low enough to walk across like terrain.
+        parent.addChild(box(baseSize, matte(UIColor(white: 0.22, alpha: 1), roughness: 0.6),
+                            at: [0, 0.45, 0]))
         let capMat = matte(UIColor(white: 0.35, alpha: 1), roughness: 0.5)
         for row in 0..<4 {
             for col in 0..<10 {
-                let x = basePos.x - 6.3 + Float(col) * 1.4
-                let z = basePos.z - 1.65 + Float(row) * 1.1
-                root.addChild(box([1.1, 0.35, 0.85], capMat, at: [x, 1.05, z]))
+                let x = -6.3 + Float(col) * 1.4
+                let z = -1.65 + Float(row) * 1.1
+                parent.addChild(box([1.1, 0.35, 0.85], capMat, at: [x, 1.05, z]))
             }
         }
+        return parent
     }
 
     private static func buildMug(_ root: Entity) -> (Entity, [BoxCollider]) {
@@ -662,9 +671,16 @@ enum DeskScene {
             case .pen: model = makePenModel()
             case .eraser: model = makeEraserModel()
             case .die: model = makeDieModel()
-            case .book: continue   // books come from layout.books, not pickupSpots
+            case .book, .keyboard: continue   // books come from layout.books; the keyboard from hasKeyboard
             }
             register(kind, model, at: spot)
+        }
+
+        // The keyboard is carriable too — heavy cover you can reposition or
+        // shove right off the desk edge.
+        if layout.hasKeyboard {
+            let center = layout.keyboardCenter
+            register(.keyboard, makeKeyboardModel(), at: [center.x, 0, center.z])
         }
 
         // Books are carriable too: stacked staircases you can pick up, move,
@@ -1184,7 +1200,52 @@ enum DeskScene {
         case .roach: return makeRoach()
         case .worm: return makeWorm()
         case .spider: return makeSpider()
+        case .waspHive: return makeWaspHive()
+        case .antNest: return makeAntNest()
         }
+    }
+
+    /// Wasp hive boss structure: a papery grey teardrop of stacked bulbs with
+    /// a dark entrance hole. Stationary — it pumps out wasps until destroyed.
+    private static func makeWaspHive() -> Entity {
+        let e = Entity()
+        let paper = matte(UIColor(red: 0.72, green: 0.68, blue: 0.6, alpha: 1), roughness: 0.95)
+        let band = matte(UIColor(red: 0.6, green: 0.56, blue: 0.48, alpha: 1), roughness: 0.95)
+        // Stacked squashed bulbs, widest in the middle.
+        let bulbs: [(Float, Float)] = [(0.9, 0.6), (1.3, 1.4), (1.05, 2.3), (0.6, 3.0)]
+        for (i, bulb) in bulbs.enumerated() {
+            let layer = ModelEntity(mesh: .generateSphere(radius: bulb.0),
+                                    materials: [i % 2 == 0 ? paper : band])
+            layer.position = [0, bulb.1, 0]
+            layer.scale = [1, 0.75, 1]
+            e.addChild(layer)
+        }
+        // Dark entrance hole near the bottom front.
+        e.addChild(sphere(radius: 0.34, matte(UIColor(white: 0.05, alpha: 1)), at: [0, 0.75, -0.85]))
+        // Angry glow from within.
+        e.addChild(sphere(radius: 0.14, glow(UIColor.orange), at: [0, 0.75, -1.0]))
+        return e
+    }
+
+    /// Ant nest boss structure: a dirt mound with a cratered entrance.
+    /// Stationary — it births ants until destroyed.
+    private static func makeAntNest() -> Entity {
+        let e = Entity()
+        let dirt = matte(UIColor(red: 0.42, green: 0.3, blue: 0.18, alpha: 1), roughness: 1.0)
+        let darkDirt = matte(UIColor(red: 0.3, green: 0.21, blue: 0.12, alpha: 1), roughness: 1.0)
+        let mound = ModelEntity(mesh: .generateCone(height: 2.2, radius: 2.1), materials: [dirt])
+        mound.position = [0, 1.1, 0]
+        e.addChild(mound)
+        // Crater rim and dark entrance at the top.
+        e.addChild(cylinder(height: 0.25, radius: 0.55, darkDirt, at: [0, 2.1, 0]))
+        e.addChild(cylinder(height: 0.1, radius: 0.4, matte(UIColor(white: 0.05, alpha: 1)),
+                            at: [0, 2.24, 0]))
+        // Scattered dirt clods around the base.
+        for i in 0..<6 {
+            let angle = Float(i) / 6 * 2 * .pi
+            e.addChild(sphere(radius: 0.22, darkDirt, at: [cosf(angle) * 1.9, 0.15, sinf(angle) * 1.9]))
+        }
+        return e
     }
 
     /// Cockroach: a low, glossy brown skitterer with swept-back antennae.

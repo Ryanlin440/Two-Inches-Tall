@@ -889,6 +889,26 @@ struct EndOverlay: View {
                     statChip("gearshape.2.fill", "\(engine.scrap) scrap")
                     statChip("house.fill", "\(Int(engine.beaconHP))% beacon")
                 }
+                if engine.canRevive {
+                    VStack(spacing: 6) {
+                        Button {
+                            engine.revive()
+                        } label: {
+                            Label("REVIVE · SPEND ALL \(engine.scrap) SCRAP", systemImage: "bolt.heart.fill")
+                                .font(.title3.weight(.black))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 32)
+                                .padding(.vertical, 13)
+                                .background(.green, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Text("Trade every gear of scrap for a second chance: full HP, the beacon patched to at least half, and the swarm blasted back.")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 340)
+                    }
+                }
                 if engine.canAscend {
                     VStack(spacing: 6) {
                         Button {

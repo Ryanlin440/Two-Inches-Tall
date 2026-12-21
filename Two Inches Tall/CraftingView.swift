@@ -265,12 +265,26 @@ struct CraftingView: View {
                     .font(.caption.weight(.heavy))
                     .foregroundStyle(.green)
             } else {
-                Button("CRAFT") {
-                    engine.craft(recipe)
+                VStack(spacing: 6) {
+                    Button("CRAFT") {
+                        engine.craft(recipe)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(!craftable)
+                    // Stackables get a MAX buy: craft everything the current
+                    // materials can afford in one tap.
+                    if recipe.isStackable {
+                        let maxCount = engine.maxCraftCount(recipe)
+                        Button("MAX ×\(maxCount)") {
+                            engine.craftMax(recipe)
+                        }
+                        .font(.caption.weight(.bold))
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                        .disabled(maxCount < 1)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
-                .disabled(!craftable)
             }
         }
     }

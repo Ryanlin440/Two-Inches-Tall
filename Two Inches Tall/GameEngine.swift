@@ -1387,6 +1387,7 @@ final class GameEngine {
             refs.root.addChild(obj.entity)
             obj.entity.position = obj.homePosition
             obj.entity.orientation = obj.homeOrientation
+            obj.entity.scale = .one
             obj.entity.isEnabled = true
             let size = obj.colliderSize
             obj.collider = BoxCollider(center: obj.homePosition + SIMD3<Float>(0, size.y / 2, 0),
@@ -1475,6 +1476,7 @@ final class GameEngine {
             obj.entity.position = .zero
             obj.entity.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
             makePlacementGhost(from: obj.entity, refs: refs)
+            obj.entity.scale = SIMD3<Float>(repeating: obj.kind.carryScale)
             if obj.kind == .die {
                 showMessage("Carrying the die — tap PLACE to roll it for a lucky boon!")
             } else {
@@ -1524,6 +1526,7 @@ final class GameEngine {
             refs.dynamicRoot.addChild(obj.entity)
             obj.entity.position = spot
             obj.entity.orientation = obj.homeOrientation
+            obj.entity.scale = .one
             let away = SIMD3<Float>(spot.x - playerPos.x, 0, spot.z - playerPos.z)
             let flat = simd_length(away)
             let push = flat > 0.01 ? away / flat * 6 : SIMD3<Float>(0, 0, -6)
@@ -1540,6 +1543,7 @@ final class GameEngine {
         refs.root.addChild(obj.entity)
         obj.entity.position = target
         obj.entity.orientation = obj.homeOrientation
+        obj.entity.scale = .one
         let size = obj.colliderSize
         obj.collider = BoxCollider(center: target + SIMD3<Float>(0, size.y / 2, 0), size: size)
         obj.heldOrConsumed = false
@@ -1707,14 +1711,18 @@ final class GameEngine {
 
     private func updatePickupAimTargets(_ refs: SceneRefs) {
         let (origin, dir) = cameraRay(refs)
+        // Candidates are ranked by how squarely the crosshair sits on them
+        // (alignment), not by which generous aim sphere the ray enters first —
+        // otherwise a big nearby object steals the prompt from the die you're
+        // actually staring at.
         var bestPickup: (PickupObject, Float)?
         // Weapon sticks are excluded: they auto-scavenge on walk-over.
         for obj in refs.pickups where !obj.heldOrConsumed && !obj.kind.isWeaponStick {
             let center = obj.entity.position + SIMD3<Float>(0, 0.8, 0)
             guard flatDistance(origin, obj.entity.position) < 14 else { continue }
-            if let t = raySphereDistance(origin: origin, direction: dir,
-                                         center: center, radius: 2.4), t < 16 {
-                if bestPickup == nil || t < bestPickup!.1 { bestPickup = (obj, t) }
+            if let align = aimAlignment(origin: origin, dir: dir, center: center,
+                                        radius: obj.kind.aimRadius, maxDist: 16) {
+                if bestPickup == nil || align > bestPickup!.1 { bestPickup = (obj, align) }
             }
         }
         // Deployed defenses can be grabbed and repositioned too. Generous
@@ -1732,20 +1740,36 @@ final class GameEngine {
             }
             let radius: Float = (device.kind == .steam || device.kind == .glue) ? 4.0 : 3.5
             for center in centers {
-                if let t = raySphereDistance(origin: origin, direction: dir,
-                                             center: center, radius: radius), t < 25 {
-                    if bestDevice == nil || t < bestDevice!.1 { bestDevice = (device, t) }
+                if let align = aimAlignment(origin: origin, dir: dir, center: center,
+                                            radius: radius, maxDist: 25) {
+                    if bestDevice == nil || align > bestDevice!.1 { bestDevice = (device, align) }
                 }
             }
         }
-        if let (device, deviceT) = bestDevice,
-           bestPickup == nil || deviceT < bestPickup!.1 {
+        if let (device, deviceAlign) = bestDevice,
+           bestPickup == nil || deviceAlign > bestPickup!.1 {
             aimedDevice = device
             aimedPickup = nil
         } else {
             aimedDevice = nil
             aimedPickup = bestPickup?.0
         }
+    }
+
+    /// How squarely the crosshair is on a target: the cosine of the angle
+    /// between the view ray and the target's center, or nil when the ray
+    /// misses the target's aim sphere entirely. Higher = closer to
+    /// dead-center, independent of the sphere's size or distance.
+    private func aimAlignment(origin: SIMD3<Float>, dir: SIMD3<Float>,
+                              center: SIMD3<Float>, radius: Float,
+                              maxDist: Float) -> Float? {
+        guard let t = raySphereDistance(origin: origin, direction: dir,
+                                        center: center, radius: radius),
+              t < maxDist else { return nil }
+        let to = center - origin
+        let dist = simd_length(to)
+        guard dist > 0.01 else { return 1 }
+        return simd_dot(to / dist, dir)
     }
 
     /// Publishes the lucky-die recharge countdown for the HUD.
@@ -2067,6 +2091,8 @@ final class GameEngine {
                 updateWasp(unit, dt: dt, refs: refs, playerCenter: playerCenter)
             case .glider:
                 updateGlider(unit, dt: dt, refs: refs)
+            case .waspHive, .antNest:
+                updateSpawnerStructure(unit, refs: refs)
             default:
                 updateGroundEnemy(unit, dt: dt, refs: refs, playerCenter: playerCenter)
             }
@@ -2131,6 +2157,27 @@ final class GameEngine {
     /// True when a unit can't currently be hit or targeted.
     private func isUntouchable(_ unit: EnemyUnit) -> Bool {
         unit.kind == .worm && unit.burrowed
+    }
+
+    /// Hive/nest bosses never move — they cling to the desk edge and pump out
+    /// their respective bugs until the structure itself is destroyed.
+    private func updateSpawnerStructure(_ unit: EnemyUnit, refs: SceneRefs) {
+        // Throb so the structure reads as alive.
+        unit.entity.scale = SIMD3<Float>(repeating: 1 + 0.05 * sinf(Float(time) * 2 + unit.bobPhase))
+        guard time >= unit.nextBirthAllowed else { return }
+        unit.nextBirthAllowed = time + 4.5
+        guard enemies.count < 60 else { return }
+        // Offspring emerge on the beacon-facing side, so an edge-hugging
+        // structure never drops them straight off the desk.
+        let toBeacon = refs.beaconPos - unit.pos
+        let flat = simd_length(SIMD2<Float>(toBeacon.x, toBeacon.z))
+        let dir = flat > 0.01 ? SIMD3<Float>(toBeacon.x / flat, 0, toBeacon.z / flat)
+                              : SIMD3<Float>(0, 0, 1)
+        if unit.kind == .waspHive {
+            spawnEnemy(.wasp, refs: refs, at: unit.pos + dir * 2 + SIMD3<Float>(0, 2.0, 0))
+        } else {
+            spawnEnemy(Bool.random() ? .crawler : .swarmer, refs: refs, at: unit.pos + dir * 2)
+        }
     }
 
     private func updateGlider(_ unit: EnemyUnit, dt: Float, refs: SceneRefs) {
@@ -2385,13 +2432,13 @@ final class GameEngine {
                     case .toyCar: drop = [MaterialKind.metal, .rubber, .battery].randomElement()!
                     case .roach: drop = [MaterialKind.metal, .match, .rubber].randomElement()!
                     case .worm: drop = [MaterialKind.fluff, .droplet].randomElement()!
-                    case .queen, .spider: drop = .battery
+                    case .queen, .spider, .waspHive, .antNest: drop = .battery
                     }
                 }
                 spawnMaterial(drop, at: [unit.pos.x, max(0, unit.pos.y), unit.pos.z], refs: refs)
             }
             // Bosses always burst into bonus loot.
-            if let refs, unit.kind == .queen || unit.kind == .spider {
+            if let refs, unit.kind == .queen || unit.kind == .spider || unit.kind.isStructure {
                 for _ in 0..<3 {
                     let offset = SIMD3<Float>(Float.random(in: -2...2), 0, Float.random(in: -2...2))
                     var spot = unit.pos + offset
@@ -2457,10 +2504,12 @@ final class GameEngine {
         mapSnapshot = snap
     }
 
-    private func nearestEnemy(to point: SIMD3<Float>, maxDist: Float) -> EnemyUnit? {
+    private func nearestEnemy(to point: SIMD3<Float>, maxDist: Float,
+                              skipStructures: Bool = false) -> EnemyUnit? {
         var best: EnemyUnit?
         var bestDist = maxDist
         for unit in enemies where !unit.dead && !isUntouchable(unit) {
+            if skipStructures && unit.kind.isStructure { continue }
             let d = simd_distance(unit.center, point)
             if d < bestDist {
                 bestDist = d
@@ -2482,7 +2531,9 @@ final class GameEngine {
             }
             turret.spotlight?.isEnabled = true
             let head = turret.pos + SIMD3<Float>(0, 2.8, 0)
-            if let target = nearestEnemy(to: head, maxDist: Config.lampRange * turret.reach) {
+            // Hive/nest structures are immune to turret fire — skip them.
+            if let target = nearestEnemy(to: head, maxDist: Config.lampRange * turret.reach,
+                                         skipStructures: true) {
                 let to = target.center - head
                 let len = simd_length(to)
                 beam.isEnabled = true
@@ -2501,7 +2552,8 @@ final class GameEngine {
             guard time >= stapler.nextFireAllowed else { continue }
             let muzzle = stapler.pos + SIMD3<Float>(0, 1.3, 0)
             guard let target = nearestEnemy(to: muzzle,
-                                            maxDist: Config.staplerRange * stapler.reach) else { continue }
+                                            maxDist: Config.staplerRange * stapler.reach,
+                                            skipStructures: true) else { continue }
             stapler.nextFireAllowed = time + Config.staplerInterval
             let dir = simd_normalize(target.center - muzzle)
             stapler.entity.orientation = simd_quatf(angle: atan2f(dir.x, dir.z) - .pi / 2,
@@ -2595,6 +2647,12 @@ final class GameEngine {
 
     // MARK: - Waves
 
+    /// Between-wave breather length, adjustable in Settings (3–15 s).
+    private var waveBreakDuration: Double {
+        let stored = UserDefaults.standard.double(forKey: GameSettings.waveBreakKey)
+        return stored == 0 ? 8 : min(15, max(3, stored))
+    }
+
     private func updateWaves(dt: Float, refs: SceneRefs) {
         switch waveState {
         case .idle:
@@ -2615,13 +2673,13 @@ final class GameEngine {
         case .spawning(var queue, var nextIn):
             nextIn -= Double(dt)
             if nextIn <= 0, !queue.isEmpty {
-                // Later waves pour in faster AND in bursts, so the pressure
-                // keeps climbing instead of trickling.
-                let batch = min(queue.count, 1 + max(0, waveNumber - 5) / 2)
+                // Later waves still ramp up in bursts, but gently — a wave
+                // should be a fight, not a ten-second dump of the whole queue.
+                let batch = min(queue.count, min(4, 1 + max(0, waveNumber - 7) / 3))
                 for _ in 0..<batch {
                     spawnEnemy(queue.removeFirst(), refs: refs)
                 }
-                nextIn = max(0.2, 0.8 - 0.06 * Double(max(0, waveNumber - 1)))
+                nextIn = max(0.45, 0.9 - 0.04 * Double(max(0, waveNumber - 1)))
             }
             waveState = queue.isEmpty ? .active : .spawning(queue, nextIn)
             syncEnemiesRemaining()
@@ -2639,7 +2697,7 @@ final class GameEngine {
                 } else {
                     showMessage("Wave \(waveNumber) cleared! +\(Config.waveClearBonus) scrap · progress autosaved.", duration: 5)
                     scatterWaveLoot(refs)
-                    waveState = .countdown(8)
+                    waveState = .countdown(waveBreakDuration)
                     autosave()
                 }
             }
@@ -2675,14 +2733,20 @@ final class GameEngine {
     /// toy cars and roaches from wave 4, worms from wave 5, a queen ant every
     /// third wave from 5, and a spider boss every third wave from 7.
     private func specials(forWave n: Int)
-        -> (wasps: Int, cars: Int, queens: Int, roaches: Int, worms: Int, spiders: Int) {
+        -> (wasps: Int, cars: Int, queens: Int, roaches: Int, worms: Int, spiders: Int,
+            hives: Int, nests: Int) {
         let wasps = n >= 3 ? min(6, (n - 2) * 2) : 0
         let cars = n >= 4 ? min(4, n - 3) : 0
         let queens = (n >= 5 && (n - 5) % 3 == 0) ? 1 : 0
         let roaches = n >= 4 ? min(6, n - 3) : 0
         let worms = n >= 5 ? min(5, n - 4) : 0
         let spiders = (n >= 7 && (n - 7) % 3 == 0) ? 1 : 0
-        return (wasps, cars, queens, roaches, worms, spiders)
+        // Boss structures: a wasp hive or ant nest clings to the desk edge
+        // every fourth wave from 6 (alternating), endlessly spawning its bugs
+        // until the player tears it down.
+        let hives = (n >= 6 && (n - 6) % 8 == 0) ? 1 : 0
+        let nests = (n >= 10 && (n - 10) % 8 == 0) ? 1 : 0
+        return (wasps, cars, queens, roaches, worms, spiders, hives, nests)
     }
 
     private func startWave(_ refs: SceneRefs) {
@@ -2705,11 +2769,19 @@ final class GameEngine {
         queue.append(contentsOf: Array(repeating: EnemyKind.roach, count: spec.roaches))
         queue.append(contentsOf: Array(repeating: EnemyKind.worm, count: spec.worms))
         queue.shuffle()
+        // Boss structures latch onto the desk edge first, so their spawn
+        // stream starts pressuring immediately.
+        queue.insert(contentsOf: Array(repeating: EnemyKind.waspHive, count: extra.hives), at: 0)
+        queue.insert(contentsOf: Array(repeating: EnemyKind.antNest, count: extra.nests), at: 0)
         // Bosses stride in last, after their escort.
         queue.append(contentsOf: Array(repeating: EnemyKind.queen, count: spec.queens))
         queue.append(contentsOf: Array(repeating: EnemyKind.spider, count: spec.spiders))
         waveState = .spawning(queue, 0.2)
-        if spec.spiders > 0 {
+        if extra.hives > 0 {
+            showMessage("Wave \(waveNumber) — a WASP HIVE grips the desk edge! Your turrets can't hurt it — tear it down yourself!", duration: 6)
+        } else if extra.nests > 0 {
+            showMessage("Wave \(waveNumber) — an ANT NEST erupts at the desk edge! Your turrets can't hurt it — tear it down yourself!", duration: 6)
+        } else if spec.spiders > 0 {
             showMessage("Wave \(waveNumber) — A GIANT SPIDER descends! Watch for its webs!", duration: 5)
         } else if spec.queens > 0 {
             showMessage("Wave \(waveNumber) — A QUEEN ANT approaches! Defend the Home Beacon!", duration: 5)
@@ -2740,9 +2812,11 @@ final class GameEngine {
         entity.position = pos
         refs.dynamicRoot.addChild(entity)
 
-        // Mobs toughen up and speed up a little with every wave; transcension
-        // permanently halves their HP per level.
-        let hpMult = (1 + 0.12 * Double(max(0, waveNumber - 1))) * easeMult
+        // Mobs toughen up sharply with every wave (the quadratic term keeps
+        // late-game bugs from being one-shot even by maxed weapons);
+        // transcension permanently halves their HP per level.
+        let w = Double(max(0, waveNumber - 1))
+        let hpMult = (1 + 0.15 * w + 0.02 * w * w) * easeMult
         let speedMult = min(1.6, 1 + 0.04 * Float(max(0, waveNumber - 1)))
         let unit = EnemyUnit(kind: kind, entity: entity, pos: pos,
                              hpMult: hpMult, speedMult: speedMult)
@@ -2893,6 +2967,50 @@ final class GameEngine {
         case .ascensionShard:
             ascensionShards += 1
             showMessage("Ascension Shard forged — ascending now costs \(ascensionPrice) scrap at the bench.")
+        }
+        autosave()
+    }
+
+    /// How many of a stackable recipe the current materials could afford.
+    func maxCraftCount(_ recipe: Recipe) -> Int {
+        guard recipe.isStackable else { return canCraft(recipe) ? 1 : 0 }
+        var count = Int.max
+        for (kind, needed) in recipe.costs {
+            count = min(count, materials[kind, default: 0] / needed)
+        }
+        return count == Int.max ? 0 : count
+    }
+
+    /// One-tap MAX buy: craft as many of a stackable recipe as the materials
+    /// allow, with a single message and autosave.
+    func craftMax(_ recipe: Recipe) {
+        guard phase == .playing, recipe.isStackable else { return }
+        let count = maxCraftCount(recipe)
+        guard count > 0 else { return }
+        for (kind, needed) in recipe.costs {
+            materials[kind, default: 0] -= needed * count
+        }
+        switch recipe.id {
+        case .spray:
+            stock[.spray, default: 0] += recipe.uses * count
+            showMessage("×\(count) spray cans filled — \(recipe.uses * count) charges added!")
+        case .shoe:
+            stock[.shoe, default: 0] += recipe.uses * count
+            showMessage("×\(count) Shoes readied. Use them wisely.")
+        case .decoy:
+            stock[.decoy, default: 0] += recipe.uses * count
+            showMessage("×\(count) Fake Beacons ready to place.")
+        case .trap:
+            stock[.trap, default: 0] += recipe.uses * count
+            showMessage("\(recipe.uses * count) Poison Traps ready to drop.")
+        case .scrapPress:
+            scrap += 20 * count
+            showMessage("Spare materials pressed into +\(20 * count) scrap!")
+        case .ascensionShard:
+            ascensionShards += count
+            showMessage("×\(count) Ascension Shards forged — ascending now costs \(ascensionPrice) scrap at the bench.")
+        default:
+            break
         }
         autosave()
     }
@@ -3119,6 +3237,38 @@ final class GameEngine {
         if message != nil, time > messageExpiry {
             message = nil
         }
+    }
+
+    // MARK: - Revival
+
+    /// Scrap threshold that unlocks a second chance after defeat.
+    static let reviveCost = 5000
+
+    /// Players sitting on a mountain of scrap can trade ALL of it to undo a
+    /// defeat and keep the run going.
+    var canRevive: Bool { phase == .defeat && scrap >= Self.reviveCost }
+
+    func revive() {
+        guard canRevive else { return }
+        scrap = 0
+        playerHP = Config.playerMaxHP
+        // If the beacon fell, patch it back to half so the run is viable.
+        beaconHP = max(beaconHP, Config.beaconMaxHP * 0.5)
+        lastDamagedAt = time
+        beaconDamagedAt = time
+        webbedUntil = 0
+        damageFlash = 0
+        // Revival shockwave: blast and stun the swarm that got you, so you
+        // aren't instantly overrun again.
+        for unit in enemies where !unit.dead {
+            if flatDistance(unit.pos, playerPos) < 14 {
+                damage(unit, 60, impulseFrom: playerPos)
+            }
+            unit.stunnedUntil = time + 2.5
+        }
+        phase = .playing
+        showMessage("REVIVED — every last gear of scrap spent. Make it count!", duration: 5)
+        autosave()
     }
 
     private func checkEndConditions() {

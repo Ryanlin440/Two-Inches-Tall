@@ -160,6 +160,8 @@ enum EnemyKind {
     case roach      // cockroach: fast, skittering mid-tier bruiser
     case worm       // earthworm: burrows into the desk — untouchable underground
     case spider     // spider boss: huge, webs the player to slow them down
+    case waspHive   // boss structure: stationary spawner that births wasps
+    case antNest    // boss structure: stationary spawner that births ants
 
     var maxHP: Double {
         switch self {
@@ -172,6 +174,8 @@ enum EnemyKind {
         case .roach: return 80
         case .worm: return 70
         case .spider: return 650
+        case .waspHive: return 900
+        case .antNest: return 900
         }
     }
 
@@ -186,6 +190,7 @@ enum EnemyKind {
         case .roach: return 4.8
         case .worm: return 2.0
         case .spider: return 2.1
+        case .waspHive, .antNest: return 0
         }
     }
 
@@ -200,6 +205,7 @@ enum EnemyKind {
         case .roach: return 0.9
         case .worm: return 0.7
         case .spider: return 1.6
+        case .waspHive, .antNest: return 1.8
         }
     }
 
@@ -215,10 +221,16 @@ enum EnemyKind {
         case .roach: return 0.5
         case .worm: return 0.35
         case .spider: return 1.2
+        case .waspHive: return 1.5
+        case .antNest: return 1.1
         }
     }
 
     var flies: Bool { self == .glider || self == .wasp }
+
+    /// Stationary spawner structures: they never move, and the heat turret
+    /// and staple turret can't damage them — the player has to do it.
+    var isStructure: Bool { self == .waspHive || self == .antNest }
 
     var scrapValue: Int {
         switch self {
@@ -231,6 +243,7 @@ enum EnemyKind {
         case .roach: return 12
         case .worm: return 14
         case .spider: return 70
+        case .waspHive, .antNest: return 80
         }
     }
 
@@ -245,6 +258,7 @@ enum EnemyKind {
         case .roach: return 8
         case .worm: return 10
         case .spider: return 20
+        case .waspHive, .antNest: return 0
         }
     }
 
@@ -259,6 +273,7 @@ enum EnemyKind {
         case .roach: return 10
         case .worm: return 8
         case .spider: return 25
+        case .waspHive, .antNest: return 0
         }
     }
 }
@@ -434,6 +449,15 @@ struct Recipe {
     let costs: [MaterialKind: Int]
     /// Charges granted per craft for usables (0 for weapons).
     let uses: Int
+
+    /// Recipes you can craft repeatedly (consumables, the press, shards) —
+    /// these get a MAX buy button on the bench.
+    var isStackable: Bool {
+        switch id {
+        case .spray, .shoe, .decoy, .trap, .scrapPress, .ascensionShard: return true
+        default: return false
+        }
+    }
 
     /// Icon shown on the crafting bench.
     var symbol: String {
