@@ -641,7 +641,7 @@ struct MenuOverlay: View {
                     Button {
                         engine.launch(ar: false)
                     } label: {
-                        Text("START · VIRTUAL DESK")
+                        Text("START · \(startTargetName.uppercased())")
                             .font(.headline.weight(.black))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 30)
@@ -724,6 +724,12 @@ struct MenuOverlay: View {
 
     private var arSupported: Bool {
         ARWorldTrackingConfiguration.isSupported
+    }
+
+    /// What the START button will actually launch — the chosen scanned room,
+    /// or the selected built-in level — so the button names the current pick.
+    private var startTargetName: String {
+        engine.selectedRoom?.name ?? engine.level.displayName
     }
 
     private func roomCard(_ room: ScannedRoom) -> some View {

@@ -17,6 +17,10 @@ enum GameSettings {
     static let attackPosYKey = "attackPosY"
     static let jumpPosXKey = "jumpPosX"
     static let jumpPosYKey = "jumpPosY"
+    /// Joystick ring size multiplier (1.0 = the default size).
+    static let joystickSizeKey = "joystickSize"
+    /// The default joystick size multiplier, shared by the controls and editor.
+    static let defaultJoystickSize = 1.0
     static let walkBobKey = "walkBob"
     static let damageEffectsKey = "damageEffects"
     /// Seconds of breather between waves (3–15; 0/unset means the default 8).
@@ -29,6 +33,7 @@ struct SettingsView: View {
     var engine: GameEngine? = nil
 
     @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
+    @AppStorage(GameSettings.joystickSizeKey) private var joystickSize = GameSettings.defaultJoystickSize
     @AppStorage(GameSettings.walkBobKey) private var walkBob = true
     @AppStorage(GameSettings.damageEffectsKey) private var damageEffects = true
     @AppStorage(GameSettings.waveBreakKey) private var waveBreak = 8.0
@@ -62,10 +67,31 @@ struct SettingsView: View {
                         Text("Fixed position").tag(true)
                     }
                     .pickerStyle(.inline)
+
+                    HStack {
+                        Text("Joystick size")
+                        Spacer()
+                        Text("\(Int(joystickSize * 100))%")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.cyan)
+                    }
+                    Slider(value: $joystickSize, in: 0.7...1.8, step: 0.05) {
+                        Text("Joystick size")
+                    } minimumValueLabel: {
+                        Image(systemName: "smallcircle.filled.circle").font(.caption2)
+                    } maximumValueLabel: {
+                        Image(systemName: "circle.circle").font(.body)
+                    }
+                    Button {
+                        joystickSize = GameSettings.defaultJoystickSize
+                    } label: {
+                        Label("Default size", systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(joystickSize == GameSettings.defaultJoystickSize)
                 } header: {
                     Text("Movement Controls")
                 } footer: {
-                    Text("Free-floating: the joystick appears wherever your thumb touches on the left half of the screen. Fixed: the joystick stays anchored where you place it in the layout editor.")
+                    Text("Free-floating: the joystick appears wherever your thumb touches on the left half of the screen. Fixed: the joystick stays anchored where you place it in the layout editor. Joystick size scales the ring — tap Default size to restore it.")
                 }
 
                 Section {
@@ -135,10 +161,12 @@ private struct ControlLayoutEditor: View {
     @AppStorage(GameSettings.attackPosYKey) private var attackY = 0.76
     @AppStorage(GameSettings.jumpPosXKey) private var jumpX = 0.76
     @AppStorage(GameSettings.jumpPosYKey) private var jumpY = 0.85
+    @AppStorage(GameSettings.joystickSizeKey) private var joystickSize = GameSettings.defaultJoystickSize
     @Environment(\.dismiss) private var dismiss
 
-    /// Matches the in-game joystick ring radius so this is truly WYSIWYG.
-    private let stickRadius: CGFloat = 55
+    /// Matches the in-game joystick ring radius (scaled by the size setting)
+    /// so this is truly WYSIWYG.
+    private var stickRadius: CGFloat { 55 * joystickSize }
 
     var body: some View {
         GeometryReader { geo in
@@ -191,7 +219,7 @@ private struct ControlLayoutEditor: View {
                         .frame(width: stickRadius * 2, height: stickRadius * 2)
                     Circle()
                         .fill(.white.opacity(0.45))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44 * joystickSize, height: 44 * joystickSize)
                     Text("MOVE")
                         .font(.system(size: 9, weight: .heavy))
                         .foregroundStyle(.black.opacity(0.6))

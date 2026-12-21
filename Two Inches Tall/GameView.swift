@@ -71,12 +71,13 @@ private struct TouchControlsView: View {
     @AppStorage(GameSettings.joystickFixedKey) private var joystickFixed = false
     @AppStorage(GameSettings.joystickPosXKey) private var joystickPosX = 0.18
     @AppStorage(GameSettings.joystickPosYKey) private var joystickPosY = 0.62
+    @AppStorage(GameSettings.joystickSizeKey) private var joystickSize = GameSettings.defaultJoystickSize
 
     @State private var stickOrigin: CGPoint?
     @State private var stickOffset: CGSize = .zero
     @State private var lastLookPoint: CGPoint?
 
-    private let stickRadius: CGFloat = 55
+    private var stickRadius: CGFloat { 55 * joystickSize }
 
     private func fixedBase(in size: CGSize) -> CGPoint {
         CGPoint(x: size.width * joystickPosX, y: size.height * joystickPosY)
@@ -143,7 +144,7 @@ private struct TouchControlsView: View {
                         .frame(width: stickRadius * 2, height: stickRadius * 2)
                     Circle()
                         .fill(.white.opacity(stickOrigin == nil ? 0.25 : 0.45))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44 * joystickSize, height: 44 * joystickSize)
                         .offset(stickOffset)
                 }
                 .position(origin)

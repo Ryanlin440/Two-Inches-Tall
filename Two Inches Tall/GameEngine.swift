@@ -635,6 +635,8 @@ final class GameEngine {
             applyResume(save, refs: refs)
         } else if arMode {
             showMessage("Point at a desk or table to place the battlefield — then get low and defend the beacon!", duration: 7)
+        } else if let room = selectedRoom {
+            showMessage("Playing your scanned room “\(room.name)” — \(room.surfaces.count) surfaces became terrain. Defend the beacon!", duration: 6)
         } else {
             showMessage("Defend the beacon! Aim at the mug, lamp, or cable and CONVERT them.", duration: 6)
         }
