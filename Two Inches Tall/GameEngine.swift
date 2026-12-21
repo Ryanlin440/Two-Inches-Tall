@@ -1064,7 +1064,13 @@ final class GameEngine {
             converted: refs?.interactables.filter { $0.converted }.map { $0.kind.rawValue } ?? [],
             defenses: savedDefenses,
             hasNeedleBallista: hasNeedleBallista,
-            ascensionShards: ascensionShards)
+            ascensionShards: ascensionShards,
+            // Weapon sticks are covered by dualUnlocked; an object in hand at
+            // save time isn't "gone" — it comes back at its home spot.
+            discardedPickups: refs?.pickups.enumerated()
+                .filter { $0.element.heldOrConsumed && !$0.element.kind.isWeaponStick
+                          && $0.element !== carried }
+                .map { $0.offset } ?? [])
     }
 
     /// Launch a run from the saved snapshot.
@@ -1121,6 +1127,13 @@ final class GameEngine {
             guard let interactable = refs.interactables.first(where: { $0.kind.rawValue == key }) else { continue }
             interactable.converted = true
             interactable.entity?.isEnabled = false
+        }
+        // Objects thrown off the desk (or consumed) stay gone on resume.
+        for index in save.discardedPickups ?? [] where refs.pickups.indices.contains(index) {
+            let obj = refs.pickups[index]
+            obj.heldOrConsumed = true
+            obj.collider = nil
+            obj.entity.removeFromParent()
         }
         for saved in save.defenses ?? [] {
             guard let kind = DefenseDevice.Kind(rawValue: saved.kind) else { continue }

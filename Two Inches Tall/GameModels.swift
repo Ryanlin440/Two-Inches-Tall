@@ -567,6 +567,10 @@ struct RunSave: Codable {
     var defenses: [SavedDefense]?
     var hasNeedleBallista: Bool?
     var ascensionShards: Int?
+    /// Indices (into the scene's pickup list, which is deterministic per
+    /// level) of objects thrown off the desk or otherwise consumed, so they
+    /// stay gone across a save/resume cycle.
+    var discardedPickups: [Int]?
 
     static let defaultsKey = "savedRun"
 }
